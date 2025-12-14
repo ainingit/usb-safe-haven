@@ -8,7 +8,43 @@ Supports two passwords: REAL (for actual sensitive data) and DECOY (for fake dat
 import os
 import json
 import hashlib
+import re
 from paths import CONFIG_DIR, PASSWORDS_FILE
+
+
+def validate_strong_password(password: str) -> tuple:
+    """
+    Validate that a password meets strong password requirements.
+    
+    Requirements:
+    - More than 8 characters
+    - At least one lowercase letter
+    - At least one uppercase letter
+    - At least one number
+    - At least one special symbol
+    
+    Args:
+        password: The password to validate
+        
+    Returns:
+        Tuple of (is_valid: bool, error_message: str)
+    """
+    if len(password) < 8:
+        return False, "Password must be at least 8 characters long"
+    
+    if not re.search(r'[a-z]', password):
+        return False, "Password must contain at least one lowercase letter"
+    
+    if not re.search(r'[A-Z]', password):
+        return False, "Password must contain at least one uppercase letter"
+    
+    if not re.search(r'[0-9]', password):
+        return False, "Password must contain at least one number"
+    
+    if not re.search(r'[!@#$%^&*()_+\-=\[\]{};\':"\\|,.<>\/?~`]', password):
+        return False, "Password must contain at least one special symbol (!@#$%^&*...)"
+    
+    return True, ""
 
 
 def hash_password(password: str) -> str:
@@ -35,12 +71,19 @@ def setup_passwords() -> None:
     print("\n" + "=" * 50)
     print("USB Safe Haven - Initial Password Setup")
     print("=" * 50)
+    print("\nPassword requirements:")
+    print("  • At least 8 characters")
+    print("  • At least one lowercase letter")
+    print("  • At least one uppercase letter")
+    print("  • At least one number")
+    print("  • At least one special symbol (!@#$%^&*...)")
     
     # Get REAL password
     while True:
         real_password = input("\nEnter your REAL vault password: ").strip()
-        if len(real_password) < 4:
-            print("Password must be at least 4 characters. Try again.")
+        is_valid, error_msg = validate_strong_password(real_password)
+        if not is_valid:
+            print(f"Invalid password: {error_msg}. Try again.")
             continue
         real_confirm = input("Confirm REAL vault password: ").strip()
         if real_password != real_confirm:
@@ -51,8 +94,9 @@ def setup_passwords() -> None:
     # Get DECOY password
     while True:
         decoy_password = input("\nEnter your DECOY vault password: ").strip()
-        if len(decoy_password) < 4:
-            print("Password must be at least 4 characters. Try again.")
+        is_valid, error_msg = validate_strong_password(decoy_password)
+        if not is_valid:
+            print(f"Invalid password: {error_msg}. Try again.")
             continue
         if decoy_password == real_password:
             print("DECOY password must be different from REAL password. Try again.")

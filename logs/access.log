@@ -70,3 +70,20 @@
 [2025-12-07 03:53:03] Status: real | Password: realvault
 [2025-12-07 04:01:28] Status: account_created | Password: New account setup completed
 [2025-12-07 04:02:27] Status: decoy | Password: [decoy password]
+[2025-12-09 03:37:26] Status: real | Password: realvault
+[2025-12-09 03:37:49] Status: real | Password: realvault
+[2025-12-15 01:45:53] Status: invalid | Password: & c:/Users/ainin/usb_safe_haven/venv/Scripts/python.exe c:/Users/ainin/usb_safe_haven/gui_main.py
+[2025-12-15 01:46:04] Status: real | Password: realvault
+[2025-12-15 02:08:34] Status: account_created | Password: New account setup completed
+[2025-12-15 03:06:15] Status: usb_registered | Password: USB AC2ABB4D registered
+[2025-12-15 03:06:15] Status: account_created | Password: New account setup completed
+[2025-12-15 03:06:28] Status: real | Password: Re@lvaul7
+[2025-12-15 04:39:58] Status: usb_registered | Password: USB AC2ABB4D registered
+[2025-12-15 04:39:58] Status: account_created | Password: New account setup completed
+[2025-12-15 04:40:04] Status: real | Password: Re@lvaul7
+[2025-12-15 04:40:32] Status: decoy | Password: [decoy password]
+[2025-12-15 04:40:45] Status: invalid | Password: jjj
+[2025-12-15 04:40:47] Status: invalid | Password: jjjjjhjh
+[2025-12-15 04:40:49] Status: invalid | Password: jjjjjhjhhhghg
+[2025-12-15 04:40:49] Status: deception_mode_triggered | Password: Too many failed attempts
+[2025-12-15 04:40:49] Status: defense_triggered | Password: Vault hidden as .locked_20251215_044049

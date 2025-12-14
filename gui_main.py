@@ -25,7 +25,47 @@ from defense import (
     reset_failed_attempts, trigger_defense, find_hidden_vaults,
     MAX_FAILED_ATTEMPTS
 )
+from usb_detector import (
+    get_usb_drives, register_usb_drive, get_registered_usb,
+    is_owner_usb_connected, check_if_running_from_usb
+)
 import json
+import re
+
+
+def validate_strong_password(password: str) -> tuple:
+    """
+    Validate that a password meets strong password requirements.
+    
+    Requirements:
+    - More than 8 characters
+    - At least one lowercase letter
+    - At least one uppercase letter
+    - At least one number
+    - At least one special symbol
+    
+    Args:
+        password: The password to validate
+        
+    Returns:
+        Tuple of (is_valid: bool, error_message: str)
+    """
+    if len(password) < 8:
+        return False, "Password must be at least 8 characters long"
+    
+    if not re.search(r'[a-z]', password):
+        return False, "Password must contain at least one lowercase letter"
+    
+    if not re.search(r'[A-Z]', password):
+        return False, "Password must contain at least one uppercase letter"
+    
+    if not re.search(r'[0-9]', password):
+        return False, "Password must contain at least one number"
+    
+    if not re.search(r'[!@#$%^&*()_+\-=\[\]{};\':"\\|,.<>\/?~`]', password):
+        return False, "Password must contain at least one special symbol (!@#$%^&*...)"
+    
+    return True, ""
 
 
 # Global variable to store the current real password (for encryption/decryption)
@@ -74,8 +114,9 @@ class SetupWindow:
         self.on_complete = on_complete_callback
         
         self.root.title("USB Safe Haven - First Time Setup")
-        self.root.geometry("500x480")
+        self.root.geometry("500x650")
         self.root.resizable(False, False)
+        
         
         # Center the window
         self.center_window()
@@ -90,7 +131,7 @@ class SetupWindow:
         """Center the window on screen."""
         self.root.update_idletasks()
         width = 500
-        height = 480
+        height = 650
         x = (self.root.winfo_screenwidth() // 2) - (width // 2)
         y = (self.root.winfo_screenheight() // 2) - (height // 2)
         self.root.geometry(f"{width}x{height}+{x}+{y}")
@@ -102,7 +143,7 @@ class SetupWindow:
         style.configure("Subtitle.TLabel", font=("Segoe UI", 10))
         style.configure("Section.TLabel", font=("Segoe UI", 11, "bold"))
         style.configure("Info.TLabel", font=("Segoe UI", 9), foreground="gray")
-        style.configure("TButton", font=("Segoe UI", 10), padding=5)
+        style.configure("TButton", font=("Segoe UI", 10), padding=(10, 5))
     
     def create_widgets(self):
         """Create and layout all widgets."""
@@ -133,7 +174,9 @@ class SetupWindow:
         info_text = (
             "• REAL Password: Access your actual sensitive files\n"
             "• DECOY Password: Shows fake files (use if forced to reveal)\n"
-            "• Both passwords must be different and at least 4 characters"
+            "• Both passwords must be different\n"
+            "• Password requirements: 8+ chars, uppercase, lowercase,\n"
+            "  number, and special symbol (!@#$%^&*...)"
         )
         info_label = ttk.Label(info_frame, text=info_text, style="Info.TLabel")
         info_label.pack(anchor=tk.W)
@@ -142,56 +185,147 @@ class SetupWindow:
         real_section = ttk.LabelFrame(main_frame, text="REAL Vault Password", padding=10)
         real_section.pack(fill=tk.X, pady=(0, 10))
         
-        # Real password entry
+        # Real password entry with eye icon
         real_pwd_frame = ttk.Frame(real_section)
         real_pwd_frame.pack(fill=tk.X, pady=2)
         ttk.Label(real_pwd_frame, text="Password:", width=15).pack(side=tk.LEFT)
-        self.real_password = ttk.Entry(real_pwd_frame, show="*", width=30)
-        self.real_password.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        real_pwd_container = tk.Frame(real_pwd_frame, bg="white", highlightbackground="gray", highlightthickness=1)
+        real_pwd_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.real_password = tk.Entry(real_pwd_container, show="*", font=("Segoe UI", 10), bd=0, highlightthickness=0)
+        self.real_password.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5, pady=3)
+        self.real_pwd_eye = tk.Label(real_pwd_container, text="👁", bg="white", cursor="hand2")
+        self.real_pwd_eye.pack(side=tk.RIGHT, padx=5)
+        self.real_pwd_eye.bind("<Enter>", lambda e: self.real_password.config(show=""))
+        self.real_pwd_eye.bind("<Leave>", lambda e: self.real_password.config(show="*"))
         
-        # Real password confirm
+        # Real password confirm with eye icon
         real_confirm_frame = ttk.Frame(real_section)
         real_confirm_frame.pack(fill=tk.X, pady=2)
         ttk.Label(real_confirm_frame, text="Confirm:", width=15).pack(side=tk.LEFT)
-        self.real_confirm = ttk.Entry(real_confirm_frame, show="*", width=30)
-        self.real_confirm.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        real_confirm_container = tk.Frame(real_confirm_frame, bg="white", highlightbackground="gray", highlightthickness=1)
+        real_confirm_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.real_confirm = tk.Entry(real_confirm_container, show="*", font=("Segoe UI", 10), bd=0, highlightthickness=0)
+        self.real_confirm.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5, pady=3)
+        self.real_confirm_eye = tk.Label(real_confirm_container, text="👁", bg="white", cursor="hand2")
+        self.real_confirm_eye.pack(side=tk.RIGHT, padx=5)
+        self.real_confirm_eye.bind("<Enter>", lambda e: self.real_confirm.config(show=""))
+        self.real_confirm_eye.bind("<Leave>", lambda e: self.real_confirm.config(show="*"))
         
         # === DECOY Password Section ===
         decoy_section = ttk.LabelFrame(main_frame, text="DECOY Vault Password", padding=10)
         decoy_section.pack(fill=tk.X, pady=(0, 10))
         
-        # Decoy password entry
+        # Decoy password entry with eye icon
         decoy_pwd_frame = ttk.Frame(decoy_section)
         decoy_pwd_frame.pack(fill=tk.X, pady=2)
         ttk.Label(decoy_pwd_frame, text="Password:", width=15).pack(side=tk.LEFT)
-        self.decoy_password = ttk.Entry(decoy_pwd_frame, show="*", width=30)
-        self.decoy_password.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        decoy_pwd_container = tk.Frame(decoy_pwd_frame, bg="white", highlightbackground="gray", highlightthickness=1)
+        decoy_pwd_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.decoy_password = tk.Entry(decoy_pwd_container, show="*", font=("Segoe UI", 10), bd=0, highlightthickness=0)
+        self.decoy_password.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5, pady=3)
+        self.decoy_pwd_eye = tk.Label(decoy_pwd_container, text="👁", bg="white", cursor="hand2")
+        self.decoy_pwd_eye.pack(side=tk.RIGHT, padx=5)
+        self.decoy_pwd_eye.bind("<Enter>", lambda e: self.decoy_password.config(show=""))
+        self.decoy_pwd_eye.bind("<Leave>", lambda e: self.decoy_password.config(show="*"))
         
-        # Decoy password confirm
+        # Decoy password confirm with eye icon
         decoy_confirm_frame = ttk.Frame(decoy_section)
         decoy_confirm_frame.pack(fill=tk.X, pady=2)
         ttk.Label(decoy_confirm_frame, text="Confirm:", width=15).pack(side=tk.LEFT)
-        self.decoy_confirm = ttk.Entry(decoy_confirm_frame, show="*", width=30)
-        self.decoy_confirm.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        decoy_confirm_container = tk.Frame(decoy_confirm_frame, bg="white", highlightbackground="gray", highlightthickness=1)
+        decoy_confirm_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.decoy_confirm = tk.Entry(decoy_confirm_container, show="*", font=("Segoe UI", 10), bd=0, highlightthickness=0)
+        self.decoy_confirm.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5, pady=3)
+        self.decoy_confirm_eye = tk.Label(decoy_confirm_container, text="👁", bg="white", cursor="hand2")
+        self.decoy_confirm_eye.pack(side=tk.RIGHT, padx=5)
+        self.decoy_confirm_eye.bind("<Enter>", lambda e: self.decoy_confirm.config(show=""))
+        self.decoy_confirm_eye.bind("<Leave>", lambda e: self.decoy_confirm.config(show="*"))
+        
+        # === USB Registration Section ===
+        usb_section = ttk.LabelFrame(main_frame, text="USB Drive Registration (Optional)", padding=10)
+        usb_section.pack(fill=tk.X, pady=(10, 5))
+        
+        usb_info_frame = ttk.Frame(usb_section)
+        usb_info_frame.pack(fill=tk.X)
+        
+        # USB dropdown
+        ttk.Label(usb_info_frame, text="Select USB:", width=12).pack(side=tk.LEFT)
+        self.usb_combo = ttk.Combobox(usb_info_frame, state="readonly", width=30)
+        self.usb_combo.pack(side=tk.LEFT, padx=(0, 10))
+        
+        # Refresh button
+        refresh_btn = tk.Label(usb_info_frame, text="🔄", font=("Segoe UI", 12), cursor="hand2")
+        refresh_btn.pack(side=tk.LEFT)
+        refresh_btn.bind("<Button-1>", lambda e: self.refresh_usb_list())
+        
+        # USB status
+        self.usb_status = ttk.Label(usb_section, text="", font=("Segoe UI", 9), foreground="gray")
+        self.usb_status.pack(anchor=tk.W, pady=(5, 0))
+        
+        # Load USB drives
+        self.refresh_usb_list()
         
         # Status label
         self.status_label = ttk.Label(main_frame, text="", foreground="red")
-        self.status_label.pack(pady=10)
+        self.status_label.pack(pady=5)
         
-        # Create Account button
-        self.create_btn = ttk.Button(
-            main_frame,
-            text="Create Account",
-            command=self.create_account,
-            width=25
+        # Button frame for Done and Cancel - positioned on lower right
+        button_frame = ttk.Frame(main_frame)
+        button_frame.pack(anchor=tk.E, pady=(5, 0), padx=(0, 10))
+        
+        # Cancel button - styled as clickable text
+        self.cancel_btn = tk.Label(
+            button_frame,
+            text="Cancel",
+            font=("Segoe UI", 10, "underline"),
+            fg="blue",
+            cursor="hand2"
         )
-        self.create_btn.pack(pady=10)
+        self.cancel_btn.pack(side=tk.LEFT, padx=(0, 15))
+        self.cancel_btn.bind("<Button-1>", lambda e: self.cancel_setup())
+        self.cancel_btn.bind("<Enter>", lambda e: self.cancel_btn.config(fg="darkblue"))
+        self.cancel_btn.bind("<Leave>", lambda e: self.cancel_btn.config(fg="blue"))
+        
+        # Done button - with box
+        self.done_btn = tk.Button(
+            button_frame,
+            text="Done",
+            command=self.create_account,
+            font=("Segoe UI", 10),
+            fg="white",
+            bg="#4a90d9",
+            activebackground="#3a7bc8",
+            activeforeground="white",
+            width=8,
+            cursor="hand2",
+            relief="flat"
+        )
+        self.done_btn.pack(side=tk.LEFT)
         
         # Focus on first field
         self.real_password.focus()
         
         # Bind Enter key
         self.root.bind('<Return>', lambda e: self.create_account())
+    
+    def refresh_usb_list(self):
+        """Refresh the list of connected USB drives."""
+        self.usb_drives = get_usb_drives()
+        
+        if self.usb_drives:
+            drive_labels = [f"{d['letter']}: - {d['label']} ({d['serial']})" for d in self.usb_drives]
+            self.usb_combo['values'] = ["(None - Skip USB registration)"] + drive_labels
+            self.usb_combo.current(0)
+            self.usb_status.config(text=f"Found {len(self.usb_drives)} USB drive(s)")
+        else:
+            self.usb_combo['values'] = ["(No USB drives detected)"]
+            self.usb_combo.current(0)
+            self.usb_status.config(text="Plug in your USB drive and click 🔄 to refresh")
+    
+    def cancel_setup(self):
+        """Handle cancel button - close the application."""
+        if messagebox.askyesno("Cancel Setup", "Are you sure you want to cancel?\nThe application will close."):
+            self.root.destroy()
     
     def validate_passwords(self) -> tuple:
         """
@@ -205,12 +339,15 @@ class SetupWindow:
         decoy_pwd = self.decoy_password.get().strip()
         decoy_conf = self.decoy_confirm.get().strip()
         
-        # Check minimum length
-        if len(real_pwd) < 4:
-            return False, "REAL password must be at least 4 characters"
+        # Check REAL password strength
+        is_valid, error_msg = validate_strong_password(real_pwd)
+        if not is_valid:
+            return False, f"REAL password: {error_msg}"
         
-        if len(decoy_pwd) < 4:
-            return False, "DECOY password must be at least 4 characters"
+        # Check DECOY password strength
+        is_valid, error_msg = validate_strong_password(decoy_pwd)
+        if not is_valid:
+            return False, f"DECOY password: {error_msg}"
         
         # Check confirmations match
         if real_pwd != real_conf:
@@ -255,6 +392,15 @@ class SetupWindow:
             ensure_vault_exists(VAULT_REAL)
             ensure_vault_exists(VAULT_DECOY)
             
+            # Register USB drive if selected
+            usb_message = ""
+            selected_idx = self.usb_combo.current()
+            if selected_idx > 0 and hasattr(self, 'usb_drives') and len(self.usb_drives) >= selected_idx:
+                selected_drive = self.usb_drives[selected_idx - 1]
+                if register_usb_drive(selected_drive):
+                    usb_message = f"\n\n✓ USB Drive Registered:\n   {selected_drive['letter']}: - {selected_drive['label']}"
+                    log_attempt("usb_registered", f"USB {selected_drive['serial']} registered")
+            
             # Log the setup
             log_attempt("account_created", "New account setup completed")
             
@@ -264,6 +410,7 @@ class SetupWindow:
                 "Remember:\n"
                 "• Use your REAL password for sensitive files\n"
                 "• Use your DECOY password if forced to reveal access"
+                + usb_message
             )
             
             # Transition to login window
@@ -313,7 +460,7 @@ class LoginWindow:
         style = ttk.Style()
         style.configure("Title.TLabel", font=("Segoe UI", 16, "bold"))
         style.configure("Subtitle.TLabel", font=("Segoe UI", 10))
-        style.configure("TButton", font=("Segoe UI", 10), padding=5)
+        style.configure("TButton", font=("Segoe UI", 10), padding=(10, 5))
         style.configure("TEntry", font=("Segoe UI", 11))
     
     def create_widgets(self):
@@ -345,16 +492,30 @@ class LoginWindow:
         password_label = ttk.Label(password_frame, text="Password:")
         password_label.pack(side=tk.LEFT, padx=(0, 10))
         
-        self.password_entry = ttk.Entry(password_frame, show="*", width=30)
-        self.password_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        # Password entry container with eye icon inside
+        pwd_container = tk.Frame(password_frame, bg="white", highlightbackground="gray", highlightthickness=1)
+        pwd_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.password_entry = tk.Entry(pwd_container, show="*", font=("Segoe UI", 11), bd=0, highlightthickness=0)
+        self.password_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5, pady=4)
+        self.pwd_eye = tk.Label(pwd_container, text="👁", bg="white", cursor="hand2", font=("Segoe UI", 11))
+        self.pwd_eye.pack(side=tk.RIGHT, padx=5)
+        self.pwd_eye.bind("<Enter>", lambda e: self.password_entry.config(show=""))
+        self.pwd_eye.bind("<Leave>", lambda e: self.password_entry.config(show="*"))
         self.password_entry.focus()
         
-        # Login button
-        self.login_btn = ttk.Button(
+        # Login button - with box
+        self.login_btn = tk.Button(
             main_frame,
             text="Login",
             command=self.login,
-            width=20
+            font=("Segoe UI", 11),
+            fg="white",
+            bg="#4a90d9",
+            activebackground="#3a7bc8",
+            activeforeground="white",
+            width=12,
+            cursor="hand2",
+            relief="flat"
         )
         self.login_btn.pack(pady=20)
         
@@ -550,11 +711,11 @@ class RealVaultWindow:
         ).pack(side=tk.LEFT, padx=2)
         
         ttk.Button(
-            btn_frame, text="Decrypt Selected", command=self.decrypt_selected, width=15
+            btn_frame, text="Decrypt", command=self.decrypt_selected, width=12
         ).pack(side=tk.LEFT, padx=2)
         
         ttk.Button(
-            btn_frame, text="Open Selected", command=self.open_selected, width=15
+            btn_frame, text="Open", command=self.open_selected, width=10
         ).pack(side=tk.LEFT, padx=2)
         
         # Button frame - Row 2
@@ -563,6 +724,10 @@ class RealVaultWindow:
         
         ttk.Button(
             btn_frame2, text="Restore Hidden Vault", command=self.restore_vault, width=20
+        ).pack(side=tk.LEFT, padx=2)
+        
+        ttk.Button(
+            btn_frame2, text="⚙ Settings", command=self.show_settings, width=12
         ).pack(side=tk.LEFT, padx=2)
         
         ttk.Button(
@@ -716,13 +881,27 @@ class RealVaultWindow:
             messagebox.showinfo("Info", "No hidden vaults found.")
             return
         
+        # Check if current vault exists and if it's empty
         if os.path.exists(VAULT_REAL):
-            messagebox.showerror(
-                "Error",
-                "Cannot restore: vault folder already exists.\n"
-                "Rename or remove the existing vault first."
-            )
-            return
+            vault_files = os.listdir(VAULT_REAL)
+            if vault_files:
+                # Vault has files - ask user what to do
+                result = messagebox.askyesnocancel(
+                    "Vault Exists",
+                    "Current vault folder has files.\n\n"
+                    "Do you want to REPLACE it with the hidden vault?\n\n"
+                    "• Yes = Replace (current files will be lost)\n"
+                    "• No = Keep current vault\n"
+                    "• Cancel = Cancel restore"
+                )
+                if result is None or result == False:
+                    return
+                # User chose Yes - remove current vault
+                import shutil
+                shutil.rmtree(VAULT_REAL)
+            else:
+                # Vault is empty - safe to remove
+                os.rmdir(VAULT_REAL)
         
         # Get most recent hidden vault
         most_recent = hidden_vaults[0]
@@ -742,6 +921,59 @@ class RealVaultWindow:
                 messagebox.showinfo("Success", "Vault restored successfully!")
             except OSError as e:
                 messagebox.showerror("Error", f"Could not restore vault:\n{e}")
+    
+    def show_settings(self):
+        """Show settings dialog for auto-launch configuration."""
+        settings_win = tk.Toplevel(self.window)
+        settings_win.title("Settings")
+        settings_win.geometry("400x250")
+        settings_win.resizable(False, False)
+        settings_win.transient(self.window)
+        settings_win.grab_set()
+        
+        # Center the window
+        settings_win.update_idletasks()
+        x = self.window.winfo_x() + (self.window.winfo_width() // 2) - 200
+        y = self.window.winfo_y() + (self.window.winfo_height() // 2) - 125
+        settings_win.geometry(f"+{x}+{y}")
+        
+        frame = ttk.Frame(settings_win, padding=20)
+        frame.pack(fill=tk.BOTH, expand=True)
+        
+        ttk.Label(frame, text="Auto-Launch Settings", font=("Segoe UI", 12, "bold")).pack(pady=(0, 15))
+        
+        # Check current status
+        is_installed = is_autolaunch_installed()
+        status_text = "✅ Enabled" if is_installed else "❌ Disabled"
+        status_label = ttk.Label(frame, text=f"Status: {status_text}", font=("Segoe UI", 10))
+        status_label.pack(pady=5)
+        
+        ttk.Label(frame, text="Auto-launch opens the app when your\nregistered USB is plugged in.", 
+                  font=("Segoe UI", 9), foreground="gray").pack(pady=10)
+        
+        btn_frame = ttk.Frame(frame)
+        btn_frame.pack(pady=20)
+        
+        def enable_autolaunch():
+            if install_autolaunch():
+                messagebox.showinfo("Success", "Auto-launch enabled!\n\nUSB Safe Haven will now start automatically when Windows boots and launch when your USB is detected.")
+                status_label.config(text="Status: ✅ Enabled")
+            else:
+                messagebox.showerror("Error", "Failed to enable auto-launch.\nMake sure you're running the .exe version.")
+        
+        def disable_autolaunch():
+            if uninstall_autolaunch():
+                messagebox.showinfo("Success", "Auto-launch disabled.\n\nYou can still run the app manually from your USB.")
+                status_label.config(text="Status: ❌ Disabled")
+            else:
+                messagebox.showerror("Error", "Failed to disable auto-launch.")
+        
+        tk.Button(btn_frame, text="Enable", command=enable_autolaunch, width=10, 
+                  font=("Segoe UI", 10), fg="white", bg="#4a90d9").pack(side=tk.LEFT, padx=5)
+        tk.Button(btn_frame, text="Disable", command=disable_autolaunch, width=10,
+                  font=("Segoe UI", 10)).pack(side=tk.LEFT, padx=5)
+        tk.Button(btn_frame, text="Close", command=settings_win.destroy, width=10,
+                  font=("Segoe UI", 10)).pack(side=tk.LEFT, padx=5)
     
     def on_close(self):
         """Handle window close."""
@@ -826,11 +1058,11 @@ class DecoyVaultWindow:
         # In deception mode, label as "Encrypt New File" instead of "Encrypt New Decoy File"
         encrypt_text = "Encrypt New File" if self.is_deception else "Encrypt New Decoy File"
         ttk.Button(
-            btn_frame, text=encrypt_text, command=self.encrypt_new_file, width=18
+            btn_frame, text=encrypt_text, command=self.encrypt_new_file, width=22
         ).pack(side=tk.LEFT, padx=2)
         
         ttk.Button(
-            btn_frame, text="Open Selected", command=self.open_selected, width=15
+            btn_frame, text="Open", command=self.open_selected, width=10
         ).pack(side=tk.LEFT, padx=2)
         
         close_text = "Close Vault" if self.is_deception else "Close Decoy Vault"
@@ -920,8 +1152,143 @@ class DecoyVaultWindow:
         self.login_window.show_login()
 
 
+def run_monitor_mode():
+    """Run in background monitor mode - watches for registered USB."""
+    import time
+    
+    print("USB Safe Haven - Monitor Mode")
+    print("Watching for registered USB...")
+    
+    # Check if we have a registered USB
+    registered = get_registered_usb()
+    if not registered:
+        print("No USB registered. Please run setup first.")
+        return
+    
+    print(f"Monitoring for: {registered.get('registered_label', 'Unknown')} ({registered.get('registered_serial', 'Unknown')})")
+    
+    last_state = False
+    app_launched = False
+    
+    while True:
+        try:
+            is_connected, drive_letter = is_owner_usb_connected()
+            
+            # USB just connected
+            if is_connected and not last_state:
+                print(f"Owner USB detected on {drive_letter}:")
+                
+                if not app_launched:
+                    # Launch exe FROM THE USB so it uses USB's config
+                    import subprocess
+                    usb_exe_path = f"{drive_letter}:\\USBSafeHaven.exe"
+                    if os.path.exists(usb_exe_path):
+                        print(f"Launching from USB: {usb_exe_path}")
+                        subprocess.Popen([usb_exe_path], cwd=f"{drive_letter}:\\")
+                        app_launched = True
+                    else:
+                        print(f"Exe not found on USB: {usb_exe_path}")
+            
+            # USB disconnected - reset app_launched flag
+            if not is_connected and last_state:
+                print("USB disconnected")
+                app_launched = False
+            
+            last_state = is_connected
+            time.sleep(3)
+            
+        except KeyboardInterrupt:
+            print("Monitor stopped.")
+            break
+        except Exception as e:
+            print(f"Error: {e}")
+            time.sleep(3)
+
+
+def install_autolaunch():
+    """Install auto-launch on this PC."""
+    try:
+        install_dir = r"C:\USBSafeHaven"
+        config_dir = os.path.join(install_dir, "config")
+        os.makedirs(install_dir, exist_ok=True)
+        os.makedirs(config_dir, exist_ok=True)
+        
+        # Get current exe path
+        if getattr(sys, 'frozen', False):
+            exe_path = sys.executable
+        else:
+            messagebox.showwarning("Warning", "Auto-launch only works with the .exe version")
+            return False
+        
+        # Copy exe to install directory
+        dest_path = os.path.join(install_dir, "USBSafeHaven.exe")
+        if exe_path != dest_path:
+            import shutil
+            shutil.copy2(exe_path, dest_path)
+        
+        # Copy USB registry to PC so monitor knows which USB to watch for
+        from paths import CONFIG_DIR
+        usb_reg_source = os.path.join(CONFIG_DIR, "usb_registry.json")
+        usb_reg_dest = os.path.join(config_dir, "usb_registry.json")
+        if os.path.exists(usb_reg_source):
+            import shutil
+            shutil.copy2(usb_reg_source, usb_reg_dest)
+        
+        # Create startup shortcut
+        startup_folder = os.path.join(os.environ['APPDATA'], 
+            r"Microsoft\Windows\Start Menu\Programs\Startup")
+        shortcut_path = os.path.join(startup_folder, "USBSafeHaven Monitor.lnk")
+        
+        # Use PowerShell to create shortcut
+        ps_command = f'''
+        $WshShell = New-Object -ComObject WScript.Shell
+        $Shortcut = $WshShell.CreateShortcut("{shortcut_path}")
+        $Shortcut.TargetPath = "{dest_path}"
+        $Shortcut.Arguments = "--monitor"
+        $Shortcut.WorkingDirectory = "{install_dir}"
+        $Shortcut.Save()
+        '''
+        subprocess.run(["powershell", "-Command", ps_command], 
+                      capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        
+        return True
+    except Exception as e:
+        print(f"Error installing auto-launch: {e}")
+        return False
+
+
+def uninstall_autolaunch():
+    """Remove auto-launch from this PC."""
+    try:
+        # Remove startup shortcut
+        startup_folder = os.path.join(os.environ['APPDATA'], 
+            r"Microsoft\Windows\Start Menu\Programs\Startup")
+        shortcut_path = os.path.join(startup_folder, "USBSafeHaven Monitor.lnk")
+        
+        if os.path.exists(shortcut_path):
+            os.remove(shortcut_path)
+        
+        return True
+    except Exception as e:
+        print(f"Error removing auto-launch: {e}")
+        return False
+
+
+def is_autolaunch_installed():
+    """Check if auto-launch is installed on this PC."""
+    startup_folder = os.path.join(os.environ['APPDATA'], 
+        r"Microsoft\Windows\Start Menu\Programs\Startup")
+    shortcut_path = os.path.join(startup_folder, "USBSafeHaven Monitor.lnk")
+    return os.path.exists(shortcut_path)
+
+
 def main():
     """Main entry point for USB Safe Haven GUI."""
+    # Check for --monitor flag (background mode)
+    if len(sys.argv) > 1 and sys.argv[1] == "--monitor":
+        run_monitor_mode()
+        return
+    
     # Initialize defense system
     init_defense()
     
