@@ -19,7 +19,10 @@ from tkinter import ttk, messagebox, filedialog
 # Import project modules
 from paths import BASE_DIR, VAULT_REAL, VAULT_DECOY, CONFIG_DIR, PASSWORDS_FILE
 from auth import check_password, passwords_exist, get_decoy_key, hash_password
-from crypto_utils import encrypt_file, decrypt_file
+from crypto_utils import encrypt_file, decrypt_file, derive_key, pad, unpad
+from Crypto.Cipher import AES
+from Crypto.Random import get_random_bytes
+import base64
 from defense import (
     init_defense, log_attempt, increment_failed_attempts,
     reset_failed_attempts, trigger_defense, find_hidden_vaults,
@@ -31,6 +34,59 @@ from usb_detector import (
 )
 import json
 import re
+
+
+def encrypt_decryption_key(decryption_key: str, login_password: str) -> str:
+    """
+    Encrypt the decryption key using the login password.
+    
+    Args:
+        decryption_key: The decryption key to encrypt
+        login_password: The login password used to encrypt the key
+        
+    Returns:
+        Base64-encoded encrypted key (IV + ciphertext)
+    """
+    key = derive_key(login_password)
+    iv = get_random_bytes(16)
+    cipher = AES.new(key, AES.MODE_CBC, iv)
+    
+    # Pad the decryption key
+    padded_key = pad(decryption_key.encode('utf-8'))
+    ciphertext = cipher.encrypt(padded_key)
+    
+    # Return IV + ciphertext as base64
+    return base64.b64encode(iv + ciphertext).decode('utf-8')
+
+
+def decrypt_decryption_key(encrypted_key: str, login_password: str) -> str:
+    """
+    Decrypt the decryption key using the login password.
+    
+    Args:
+        encrypted_key: Base64-encoded encrypted key
+        login_password: The login password used to decrypt the key
+        
+    Returns:
+        The decrypted decryption key
+        
+    Raises:
+        ValueError: If decryption fails (wrong password)
+    """
+    try:
+        encrypted_data = base64.b64decode(encrypted_key.encode('utf-8'))
+        iv = encrypted_data[:16]
+        ciphertext = encrypted_data[16:]
+        
+        key = derive_key(login_password)
+        cipher = AES.new(key, AES.MODE_CBC, iv)
+        padded_key = cipher.decrypt(ciphertext)
+        
+        # Unpad
+        decryption_key = unpad(padded_key).decode('utf-8')
+        return decryption_key
+    except Exception as e:
+        raise ValueError(f"Failed to decrypt decryption key: {e}")
 
 
 def validate_strong_password(password: str) -> tuple:
@@ -68,8 +124,54 @@ def validate_strong_password(password: str) -> tuple:
     return True, ""
 
 
-# Global variable to store the current real password (for encryption/decryption)
-current_real_password = None
+# Global variable to store the current decryption key (for encryption/decryption)
+current_decryption_key = None
+
+
+def prompt_for_decryption_key(parent, title="Enter Decryption Key"):
+    """
+    Prompt user to enter the decryption key.
+    Returns the key if entered, None if cancelled.
+    """
+    dialog = tk.Toplevel(parent)
+    dialog.title(title)
+    dialog.geometry("350x150")
+    dialog.resizable(False, False)
+    dialog.transient(parent)
+    dialog.grab_set()
+    
+    # Center on parent
+    dialog.update_idletasks()
+    x = parent.winfo_x() + (parent.winfo_width() // 2) - 175
+    y = parent.winfo_y() + (parent.winfo_height() // 2) - 75
+    dialog.geometry(f"+{x}+{y}")
+    
+    result = {"key": None}
+    
+    ttk.Label(dialog, text="Enter your decryption key:", font=("Segoe UI", 10)).pack(pady=(20, 5))
+    
+    key_entry = ttk.Entry(dialog, show="*", width=35, font=("Segoe UI", 10))
+    key_entry.pack(pady=5)
+    key_entry.focus_set()
+    
+    def on_submit():
+        result["key"] = key_entry.get()
+        dialog.destroy()
+    
+    def on_cancel():
+        dialog.destroy()
+    
+    key_entry.bind("<Return>", lambda e: on_submit())
+    key_entry.bind("<Escape>", lambda e: on_cancel())
+    
+    btn_frame = ttk.Frame(dialog)
+    btn_frame.pack(pady=15)
+    
+    ttk.Button(btn_frame, text="OK", command=on_submit, width=10).pack(side=tk.LEFT, padx=5)
+    ttk.Button(btn_frame, text="Cancel", command=on_cancel, width=10).pack(side=tk.LEFT, padx=5)
+    
+    dialog.wait_window()
+    return result["key"]
 
 
 def open_with_default_app(file_path: str) -> bool:
@@ -114,8 +216,9 @@ class SetupWindow:
         self.on_complete = on_complete_callback
         
         self.root.title("USB Safe Haven - First Time Setup")
-        self.root.geometry("500x650")
-        self.root.resizable(False, False)
+        self.root.geometry("500x600")
+        self.root.resizable(True, True)
+        self.root.minsize(500, 400)
         
         
         # Center the window
@@ -131,7 +234,7 @@ class SetupWindow:
         """Center the window on screen."""
         self.root.update_idletasks()
         width = 500
-        height = 650
+        height = 600
         x = (self.root.winfo_screenwidth() // 2) - (width // 2)
         y = (self.root.winfo_screenheight() // 2) - (height // 2)
         self.root.geometry(f"{width}x{height}+{x}+{y}")
@@ -147,8 +250,35 @@ class SetupWindow:
     
     def create_widgets(self):
         """Create and layout all widgets."""
+        # Create scrollable canvas
+        canvas = tk.Canvas(self.root, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(self.root, orient="vertical", command=canvas.yview)
+        scrollable_frame = ttk.Frame(canvas)
+        
+        def configure_scroll_region(event):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+        
+        scrollable_frame.bind("<Configure>", configure_scroll_region)
+        
+        canvas_window = canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        
+        def configure_canvas_width(event):
+            canvas_width = event.width
+            canvas.itemconfig(canvas_window, width=canvas_width)
+        
+        canvas.bind('<Configure>', configure_canvas_width)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        
+        # Bind mousewheel to canvas
+        def _on_mousewheel(event):
+            canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        
         # Main frame with padding
-        main_frame = ttk.Frame(self.root, padding=30)
+        main_frame = ttk.Frame(scrollable_frame, padding=30)
         main_frame.pack(fill=tk.BOTH, expand=True)
         
         # Title
@@ -172,9 +302,10 @@ class SetupWindow:
         info_frame.pack(fill=tk.X, pady=(0, 15))
         
         info_text = (
-            "• REAL Password: Access your actual sensitive files\n"
+            "• REAL Password: Login to access your vault\n"
+            "• Decryption Key: Used to encrypt/decrypt your files\n"
             "• DECOY Password: Shows fake files (use if forced to reveal)\n"
-            "• Both passwords must be different\n"
+            "• All must be different from each other\n"
             "• Password requirements: 8+ chars, uppercase, lowercase,\n"
             "  number, and special symbol (!@#$%^&*...)"
         )
@@ -210,6 +341,32 @@ class SetupWindow:
         self.real_confirm_eye.pack(side=tk.RIGHT, padx=5)
         self.real_confirm_eye.bind("<Enter>", lambda e: self.real_confirm.config(show=""))
         self.real_confirm_eye.bind("<Leave>", lambda e: self.real_confirm.config(show="*"))
+        
+        # Real decryption key entry with eye icon
+        decryption_key_frame = ttk.Frame(real_section)
+        decryption_key_frame.pack(fill=tk.X, pady=2)
+        ttk.Label(decryption_key_frame, text="Decryption Key:", width=15).pack(side=tk.LEFT)
+        decryption_key_container = tk.Frame(decryption_key_frame, bg="white", highlightbackground="gray", highlightthickness=1)
+        decryption_key_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.decryption_key = tk.Entry(decryption_key_container, show="*", font=("Segoe UI", 10), bd=0, highlightthickness=0)
+        self.decryption_key.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5, pady=3)
+        self.decryption_key_eye = tk.Label(decryption_key_container, text="👁", bg="white", cursor="hand2")
+        self.decryption_key_eye.pack(side=tk.RIGHT, padx=5)
+        self.decryption_key_eye.bind("<Enter>", lambda e: self.decryption_key.config(show=""))
+        self.decryption_key_eye.bind("<Leave>", lambda e: self.decryption_key.config(show="*"))
+        
+        # Decryption key confirm with eye icon
+        decryption_key_confirm_frame = ttk.Frame(real_section)
+        decryption_key_confirm_frame.pack(fill=tk.X, pady=2)
+        ttk.Label(decryption_key_confirm_frame, text="Confirm Key:", width=15).pack(side=tk.LEFT)
+        decryption_key_confirm_container = tk.Frame(decryption_key_confirm_frame, bg="white", highlightbackground="gray", highlightthickness=1)
+        decryption_key_confirm_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.decryption_key_confirm = tk.Entry(decryption_key_confirm_container, show="*", font=("Segoe UI", 10), bd=0, highlightthickness=0)
+        self.decryption_key_confirm.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5, pady=3)
+        self.decryption_key_confirm_eye = tk.Label(decryption_key_confirm_container, text="👁", bg="white", cursor="hand2")
+        self.decryption_key_confirm_eye.pack(side=tk.RIGHT, padx=5)
+        self.decryption_key_confirm_eye.bind("<Enter>", lambda e: self.decryption_key_confirm.config(show=""))
+        self.decryption_key_confirm_eye.bind("<Leave>", lambda e: self.decryption_key_confirm.config(show="*"))
         
         # === DECOY Password Section ===
         decoy_section = ttk.LabelFrame(main_frame, text="DECOY Vault Password", padding=10)
@@ -269,9 +426,12 @@ class SetupWindow:
         self.status_label = ttk.Label(main_frame, text="", foreground="red")
         self.status_label.pack(pady=5)
         
+        # Spacer to push buttons down
+        ttk.Label(main_frame, text="").pack(pady=10)
+        
         # Button frame for Done and Cancel - positioned on lower right
         button_frame = ttk.Frame(main_frame)
-        button_frame.pack(anchor=tk.E, pady=(5, 0), padx=(0, 10))
+        button_frame.pack(anchor=tk.E, pady=(10, 20), padx=(0, 10))
         
         # Cancel button - styled as clickable text
         self.cancel_btn = tk.Label(
@@ -336,6 +496,8 @@ class SetupWindow:
         """
         real_pwd = self.real_password.get().strip()
         real_conf = self.real_confirm.get().strip()
+        decryption_key = self.decryption_key.get().strip()
+        decryption_key_conf = self.decryption_key_confirm.get().strip()
         decoy_pwd = self.decoy_password.get().strip()
         decoy_conf = self.decoy_confirm.get().strip()
         
@@ -343,6 +505,11 @@ class SetupWindow:
         is_valid, error_msg = validate_strong_password(real_pwd)
         if not is_valid:
             return False, f"REAL password: {error_msg}"
+        
+        # Check decryption key strength
+        is_valid, error_msg = validate_strong_password(decryption_key)
+        if not is_valid:
+            return False, f"Decryption key: {error_msg}"
         
         # Check DECOY password strength
         is_valid, error_msg = validate_strong_password(decoy_pwd)
@@ -353,12 +520,21 @@ class SetupWindow:
         if real_pwd != real_conf:
             return False, "REAL passwords do not match"
         
+        if decryption_key != decryption_key_conf:
+            return False, "Decryption keys do not match"
+        
         if decoy_pwd != decoy_conf:
             return False, "DECOY passwords do not match"
         
         # Check real != decoy
         if real_pwd == decoy_pwd:
             return False, "REAL and DECOY passwords must be different"
+        
+        if real_pwd == decryption_key:
+            return False, "REAL password and decryption key must be different"
+        
+        if decoy_pwd == decryption_key:
+            return False, "DECOY password and decryption key must be different"
         
         return True, ""
     
@@ -373,16 +549,21 @@ class SetupWindow:
         
         # Get passwords
         real_pwd = self.real_password.get().strip()
+        decryption_key = self.decryption_key.get().strip()
         decoy_pwd = self.decoy_password.get().strip()
         
         try:
             # Ensure config directory exists
             os.makedirs(CONFIG_DIR, exist_ok=True)
             
-            # Store hashed passwords
+            # Encrypt the decryption key with the login password
+            encrypted_decryption_key = encrypt_decryption_key(decryption_key, real_pwd)
+            
+            # Store hashed passwords and encrypted decryption key
             passwords_data = {
                 "real": hash_password(real_pwd),
-                "decoy": hash_password(decoy_pwd)
+                "decoy": hash_password(decoy_pwd),
+                "encrypted_decryption_key": encrypted_decryption_key
             }
             
             with open(PASSWORDS_FILE, 'w') as f:
@@ -542,8 +723,22 @@ class LoginWindow:
     
     def handle_real_login(self, password: str):
         """Handle successful REAL vault login."""
-        global current_real_password
-        current_real_password = password
+        global current_decryption_key
+        
+        # Decrypt the decryption key using the login password
+        try:
+            with open(PASSWORDS_FILE, 'r') as f:
+                passwords_data = json.load(f)
+            
+            encrypted_key = passwords_data.get("encrypted_decryption_key")
+            if not encrypted_key:
+                # Legacy support: if no encrypted key, use password as decryption key
+                current_decryption_key = password
+            else:
+                current_decryption_key = decrypt_decryption_key(encrypted_key, password)
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to load decryption key:\n{e}")
+            return
         
         reset_failed_attempts()
         log_attempt("real", password)
@@ -586,20 +781,18 @@ class LoginWindow:
         Activate deception mode after too many failed attempts.
         
         - Hide the real vault
-        - Decrypt decoy files
+        - Encrypt decoy files (so they appear normal/encrypted)
         - Show decoy vault as if it were the real vault
         """
         log_attempt("deception_mode_triggered", "Too many failed attempts")
         
-        # Hide the real vault
+        # Hide the real vault and encrypt decoy files
         trigger_defense()
         
         # Ensure decoy vault exists
         ensure_vault_exists(VAULT_DECOY)
         
-        # Decrypt any encrypted files in decoy vault using decoy key
-        decoy_key = get_decoy_key()
-        self.decrypt_decoy_files(decoy_key)
+        # Don't decrypt decoy files - let attacker see encrypted files (looks authentic)
         
         # Show fake success message
         messagebox.showinfo("Access Granted", "Welcome to your vault!")
@@ -632,8 +825,8 @@ class LoginWindow:
     
     def show_login(self):
         """Show the login window again."""
-        global current_real_password
-        current_real_password = None
+        global current_decryption_key
+        current_decryption_key = None
         self.password_entry.delete(0, tk.END)
         self.status_label.config(text="")
         self.root.deiconify()
@@ -679,24 +872,30 @@ class RealVaultWindow:
         )
         path_label.pack(side=tk.LEFT, padx=(10, 0))
         
-        # File list with scrollbar
+        # File list with checkboxes (scrollable)
         list_frame = ttk.Frame(main_frame)
         list_frame.pack(fill=tk.BOTH, expand=True, pady=10)
         
-        scrollbar = ttk.Scrollbar(list_frame)
+        # Create canvas for scrollable checkbox list
+        self.file_canvas = tk.Canvas(list_frame, bg="white", highlightthickness=1, highlightbackground="gray")
+        scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=self.file_canvas.yview)
+        self.file_inner_frame = ttk.Frame(self.file_canvas, style="White.TFrame")
+        
+        self.file_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         
-        self.file_listbox = tk.Listbox(
-            list_frame,
-            font=("Consolas", 10),
-            selectmode=tk.SINGLE,
-            yscrollcommand=scrollbar.set
-        )
-        self.file_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.config(command=self.file_listbox.yview)
+        self.file_canvas.configure(yscrollcommand=scrollbar.set)
+        self.canvas_window = self.file_canvas.create_window((0, 0), window=self.file_inner_frame, anchor="nw")
         
-        # Double-click to open
-        self.file_listbox.bind('<Double-Button-1>', lambda e: self.open_selected())
+        # Store checkbox variables
+        self.file_checkboxes = {}  # {filename: BooleanVar}
+        
+        # Bind resize
+        self.file_inner_frame.bind("<Configure>", lambda e: self.file_canvas.configure(scrollregion=self.file_canvas.bbox("all")))
+        self.file_canvas.bind("<Configure>", lambda e: self.file_canvas.itemconfig(self.canvas_window, width=e.width))
+        
+        # Mouse wheel scrolling
+        self.file_canvas.bind("<MouseWheel>", lambda e: self.file_canvas.yview_scroll(int(-1*(e.delta/120)), "units"))
         
         # Button frame - Row 1
         btn_frame = ttk.Frame(main_frame)
@@ -715,7 +914,15 @@ class RealVaultWindow:
         ).pack(side=tk.LEFT, padx=2)
         
         ttk.Button(
+            btn_frame, text="Encrypt", command=self.encrypt_selected, width=12
+        ).pack(side=tk.LEFT, padx=2)
+        
+        ttk.Button(
             btn_frame, text="Open", command=self.open_selected, width=10
+        ).pack(side=tk.LEFT, padx=2)
+        
+        ttk.Button(
+            btn_frame, text="Delete", command=self.delete_selected, width=10
         ).pack(side=tk.LEFT, padx=2)
         
         # Button frame - Row 2
@@ -735,143 +942,292 @@ class RealVaultWindow:
         ).pack(side=tk.RIGHT, padx=2)
     
     def refresh_file_list(self):
-        """Refresh the file list display."""
-        self.file_listbox.delete(0, tk.END)
+        """Refresh the file list display with checkboxes."""
+        # Clear existing checkboxes
+        for widget in self.file_inner_frame.winfo_children():
+            widget.destroy()
+        self.file_checkboxes.clear()
         
         if not os.path.exists(VAULT_REAL):
-            self.file_listbox.insert(tk.END, "(Vault folder not found)")
+            ttk.Label(self.file_inner_frame, text="(Vault folder not found)", 
+                     font=("Consolas", 10), background="white").pack(anchor="w", padx=5, pady=2)
             return
         
         try:
             files = sorted(os.listdir(VAULT_REAL))
             if not files:
-                self.file_listbox.insert(tk.END, "(Empty vault)")
+                ttk.Label(self.file_inner_frame, text="(Empty vault)", 
+                         font=("Consolas", 10), background="white").pack(anchor="w", padx=5, pady=2)
             else:
                 for f in files:
+                    # Create checkbox for each file
+                    var = tk.BooleanVar(value=False)
+                    self.file_checkboxes[f] = var
+                    
                     # Add indicator based on encryption status
-                    indicator = "[ENC] " if f.endswith('.enc') else "[DEC] "
-                    self.file_listbox.insert(tk.END, indicator + f)
+                    indicator = "🔒 " if f.endswith('.enc') else "📄 "
+                    
+                    cb = tk.Checkbutton(
+                        self.file_inner_frame,
+                        text=indicator + f,
+                        variable=var,
+                        font=("Consolas", 10),
+                        bg="white",
+                        activebackground="white",
+                        anchor="w"
+                    )
+                    cb.pack(fill=tk.X, padx=5, pady=1)
+                    
+                    # Double-click to open
+                    cb.bind('<Double-Button-1>', lambda e, filename=f: self.open_file(filename))
         except OSError as e:
-            self.file_listbox.insert(tk.END, f"(Error: {e})")
+            ttk.Label(self.file_inner_frame, text=f"(Error: {e})", 
+                     font=("Consolas", 10), background="white").pack(anchor="w", padx=5, pady=2)
+    
+    def get_selected_files(self):
+        """Get list of selected (checked) filenames."""
+        return [f for f, var in self.file_checkboxes.items() if var.get()]
+    
+    def open_file(self, filename):
+        """Open a specific file."""
+        if filename.endswith('.enc'):
+            messagebox.showwarning("Encrypted File", "Cannot open encrypted files directly.\nDecrypt it first.")
+            return
+        file_path = os.path.join(VAULT_REAL, filename)
+        open_with_default_app(file_path)
     
     def encrypt_new_file(self):
-        """Encrypt a new file and add it to the vault."""
-        global current_real_password
+        """Encrypt new file(s) and add to vault - uses stored decryption key."""
+        global current_decryption_key
         
-        if not current_real_password:
-            messagebox.showerror("Error", "No encryption key available.")
+        if not current_decryption_key:
+            messagebox.showerror("Error", "No encryption key available. Please re-login.")
             return
         
-        # Choose file to encrypt
-        source_path = filedialog.askopenfilename(
-            title="Select file to encrypt and add to vault"
+        # Choose file(s) to encrypt (allow multiple selection)
+        source_paths = filedialog.askopenfilenames(
+            title="Select file(s) to encrypt and add to vault"
         )
         
-        if not source_path:
+        if not source_paths:
             return
         
-        try:
-            # Copy file to vault
-            filename = os.path.basename(source_path)
-            dest_path = os.path.join(VAULT_REAL, filename)
-            
-            # Handle duplicate names
-            if os.path.exists(dest_path) or os.path.exists(dest_path + ".enc"):
-                if not messagebox.askyesno(
-                    "File Exists",
-                    f"A file named '{filename}' already exists.\nOverwrite?"
-                ):
-                    return
-            
-            shutil.copy(source_path, dest_path)
-            
-            # Encrypt the file
-            encrypt_file(dest_path, current_real_password)
-            
-            # Try to delete original (optional, ignore errors)
+        success_count = 0
+        failed_files = []
+        
+        for source_path in source_paths:
             try:
-                os.remove(source_path)
-            except OSError:
-                pass
-            
-            self.refresh_file_list()
-            messagebox.showinfo("Success", f"File encrypted and added to vault!")
-            
-        except Exception as e:
-            messagebox.showerror("Error", f"Encryption failed:\n{e}")
+                # Copy file to vault
+                filename = os.path.basename(source_path)
+                dest_path = os.path.join(VAULT_REAL, filename)
+                
+                # Handle duplicate names
+                if os.path.exists(dest_path) or os.path.exists(dest_path + ".enc"):
+                    if not messagebox.askyesno(
+                        "File Exists",
+                        f"A file named '{filename}' already exists.\nOverwrite?"
+                    ):
+                        continue
+                
+                shutil.copy(source_path, dest_path)
+                
+                # Encrypt the file using stored key
+                encrypt_file(dest_path, current_decryption_key)
+                
+                # Try to delete original (optional, ignore errors)
+                try:
+                    os.remove(source_path)
+                except OSError:
+                    pass
+                
+                success_count += 1
+                
+            except Exception as e:
+                failed_files.append(f"{os.path.basename(source_path)}: {str(e)}")
+        
+        # Show results
+        if success_count > 0:
+            msg = f"Successfully encrypted {success_count} file(s) and added to vault!"
+            if failed_files:
+                msg += f"\n\nFailed ({len(failed_files)}):\n" + "\n".join(failed_files[:5])
+            messagebox.showinfo("Success", msg)
+        elif failed_files:
+            messagebox.showerror("Encryption Failed", "All files failed:\n\n" + "\n".join(failed_files[:5]))
+        
+        self.refresh_file_list()
     
     def decrypt_selected(self):
-        """Decrypt the selected file."""
-        global current_real_password
-        
-        selection = self.file_listbox.curselection()
-        if not selection:
-            messagebox.showwarning("Warning", "Please select a file to decrypt.")
+        """Decrypt the selected file(s) - prompts for decryption key."""
+        selected = self.get_selected_files()
+        if not selected:
+            messagebox.showwarning("Warning", "Please check file(s) to decrypt.")
             return
         
-        # Get filename (remove indicator prefix)
-        raw_text = self.file_listbox.get(selection[0])
-        filename = raw_text.replace("[ENC] ", "").replace("[DEC] ", "")
+        # Get list of encrypted files to decrypt
+        files_to_decrypt = [f for f in selected if f.endswith('.enc')]
         
-        if filename.startswith("("):
-            return  # Placeholder text
-        
-        if not filename.endswith('.enc'):
-            messagebox.showwarning("Warning", "Only .enc files can be decrypted.")
+        if not files_to_decrypt:
+            messagebox.showwarning("Warning", "No encrypted (.enc) files selected.")
             return
         
-        if not current_real_password:
-            messagebox.showerror("Error", "No decryption key available.")
-            return
+        # Prompt for decryption key
+        decryption_key = prompt_for_decryption_key(self.window, "Enter Decryption Key")
+        if not decryption_key:
+            return  # User cancelled
         
-        file_path = os.path.join(VAULT_REAL, filename)
+        # Decrypt all selected files
+        success_count = 0
+        failed_files = []
+        decrypted_paths = []
         
-        try:
-            decrypted_path = decrypt_file(file_path, current_real_password)
+        for filename in files_to_decrypt:
+            file_path = os.path.join(VAULT_REAL, filename)
+            try:
+                decrypted_path = decrypt_file(file_path, decryption_key)
+                decrypted_paths.append(decrypted_path)
+                success_count += 1
+            except Exception as e:
+                failed_files.append(f"{filename}: {str(e)}")
+        
+        # Show results and ask about saving elsewhere
+        if success_count > 0:
+            msg = f"Successfully decrypted {success_count} file(s)."
+            if failed_files:
+                msg += f"\n\nFailed ({len(failed_files)}):\n" + "\n".join(failed_files[:5])
             
-            # Ask user where to save
+            # Ask if user wants to save copies elsewhere
             save_elsewhere = messagebox.askyesno(
-                "Save Location",
-                "File decrypted successfully!\n\nSave a copy to another location?"
+                "Decryption Complete",
+                msg + "\n\nSave copies to another location?"
             )
             
             if save_elsewhere:
-                decrypted_filename = os.path.basename(decrypted_path)
-                save_path = filedialog.asksaveasfilename(
-                    title="Save decrypted file as",
-                    initialfile=decrypted_filename
-                )
-                if save_path:
-                    shutil.move(decrypted_path, save_path)
-                    messagebox.showinfo("Success", f"File saved to:\n{save_path}")
-            
-            self.refresh_file_list()
-            
-        except Exception as e:
-            messagebox.showerror("Error", f"Decryption failed:\n{e}")
+                # Let user choose destination folder
+                dest_folder = filedialog.askdirectory(title="Select destination folder")
+                if dest_folder:
+                    copied = 0
+                    for path in decrypted_paths:
+                        try:
+                            dest_path = os.path.join(dest_folder, os.path.basename(path))
+                            shutil.copy(path, dest_path)
+                            copied += 1
+                        except Exception:
+                            pass
+                    if copied > 0:
+                        messagebox.showinfo("Success", f"Copied {copied} file(s) to:\n{dest_folder}")
+        elif failed_files:
+            messagebox.showerror("Decryption Failed", "All files failed to decrypt.\n\n" + "\n".join(failed_files[:5]))
+        
+        self.refresh_file_list()
+    
+    def encrypt_selected(self):
+        """Re-encrypt the selected decrypted file(s) - prompts for encryption key."""
+        selected = self.get_selected_files()
+        if not selected:
+            messagebox.showwarning("Warning", "Please check file(s) to encrypt.")
+            return
+        
+        # Get list of decrypted files to encrypt
+        files_to_encrypt = [f for f in selected if not f.endswith('.enc')]
+        
+        if not files_to_encrypt:
+            messagebox.showwarning("Warning", "No decrypted files selected.\nOnly non-.enc files can be encrypted.")
+            return
+        
+        # Prompt for decryption key (used for encryption too)
+        encryption_key = prompt_for_decryption_key(self.window, "Enter Encryption Key")
+        if not encryption_key:
+            return  # User cancelled
+        
+        # Encrypt all selected files
+        success_count = 0
+        failed_files = []
+        
+        for filename in files_to_encrypt:
+            file_path = os.path.join(VAULT_REAL, filename)
+            try:
+                encrypt_file(file_path, encryption_key)
+                success_count += 1
+            except Exception as e:
+                failed_files.append(f"{filename}: {str(e)}")
+        
+        # Show results
+        if success_count > 0:
+            msg = f"Successfully encrypted {success_count} file(s)."
+            if failed_files:
+                msg += f"\n\nFailed ({len(failed_files)}):\n" + "\n".join(failed_files[:5])
+            messagebox.showinfo("Encryption Complete", msg)
+        elif failed_files:
+            messagebox.showerror("Encryption Failed", "All files failed to encrypt.\n\n" + "\n".join(failed_files[:5]))
+        
+        self.refresh_file_list()
     
     def open_selected(self):
-        """Open the selected file with default application."""
-        selection = self.file_listbox.curselection()
-        if not selection:
-            messagebox.showwarning("Warning", "Please select a file to open.")
+        """Open the selected file(s) with default application."""
+        selected = self.get_selected_files()
+        if not selected:
+            messagebox.showwarning("Warning", "Please check a file to open.")
             return
         
-        raw_text = self.file_listbox.get(selection[0])
-        filename = raw_text.replace("[ENC] ", "").replace("[DEC] ", "")
+        # Filter out encrypted files
+        openable = [f for f in selected if not f.endswith('.enc')]
+        encrypted = [f for f in selected if f.endswith('.enc')]
         
-        if filename.startswith("("):
-            return  # Placeholder text
-        
-        if filename.endswith('.enc'):
-            messagebox.showwarning(
-                "Encrypted File",
-                "Cannot open encrypted files directly.\nDecrypt it first."
-            )
+        if encrypted and not openable:
+            messagebox.showwarning("Encrypted Files", "Cannot open encrypted files directly.\nDecrypt them first.")
             return
         
-        file_path = os.path.join(VAULT_REAL, filename)
-        open_with_default_app(file_path)
+        if not openable:
+            return
+        
+        # Open all selected decrypted files
+        for filename in openable:
+            file_path = os.path.join(VAULT_REAL, filename)
+            open_with_default_app(file_path)
+        
+        if encrypted:
+            messagebox.showinfo("Note", f"Opened {len(openable)} file(s).\n{len(encrypted)} encrypted file(s) skipped.")
+    
+    def delete_selected(self):
+        """Delete the selected file(s) from the vault."""
+        selected = self.get_selected_files()
+        if not selected:
+            messagebox.showwarning("Warning", "Please check file(s) to delete.")
+            return
+        
+        # Confirm deletion
+        file_list = "\n".join(selected[:10])
+        if len(selected) > 10:
+            file_list += f"\n...and {len(selected) - 10} more"
+        
+        if not messagebox.askyesno(
+            "Confirm Delete",
+            f"Are you sure you want to delete {len(selected)} file(s)?\n\n{file_list}\n\nThis cannot be undone!"
+        ):
+            return
+        
+        # Delete files
+        success_count = 0
+        failed_files = []
+        
+        for filename in selected:
+            file_path = os.path.join(VAULT_REAL, filename)
+            try:
+                os.remove(file_path)
+                success_count += 1
+            except Exception as e:
+                failed_files.append(f"{filename}: {str(e)}")
+        
+        # Show results
+        if success_count > 0:
+            msg = f"Successfully deleted {success_count} file(s)."
+            if failed_files:
+                msg += f"\n\nFailed ({len(failed_files)}):\n" + "\n".join(failed_files[:5])
+            messagebox.showinfo("Delete Complete", msg)
+        elif failed_files:
+            messagebox.showerror("Delete Failed", "All files failed to delete.\n\n" + "\n".join(failed_files[:5]))
+        
+        self.refresh_file_list()
     
     def restore_vault(self):
         """Restore a hidden vault."""
@@ -977,8 +1333,8 @@ class RealVaultWindow:
     
     def on_close(self):
         """Handle window close."""
-        global current_real_password
-        current_real_password = None
+        global current_decryption_key
+        current_decryption_key = None
         self.window.destroy()
         self.login_window.show_login()
 
@@ -1028,24 +1384,30 @@ class DecoyVaultWindow:
         )
         title_label.pack(side=tk.LEFT)
         
-        # File list with scrollbar
+        # File list with checkboxes (scrollable)
         list_frame = ttk.Frame(main_frame)
         list_frame.pack(fill=tk.BOTH, expand=True, pady=10)
         
-        scrollbar = ttk.Scrollbar(list_frame)
+        # Create canvas for scrollable checkbox list
+        self.file_canvas = tk.Canvas(list_frame, bg="white", highlightthickness=1, highlightbackground="gray")
+        scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=self.file_canvas.yview)
+        self.file_inner_frame = ttk.Frame(self.file_canvas, style="White.TFrame")
+        
+        self.file_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         
-        self.file_listbox = tk.Listbox(
-            list_frame,
-            font=("Consolas", 10),
-            selectmode=tk.SINGLE,
-            yscrollcommand=scrollbar.set
-        )
-        self.file_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.config(command=self.file_listbox.yview)
+        self.file_canvas.configure(yscrollcommand=scrollbar.set)
+        self.canvas_window = self.file_canvas.create_window((0, 0), window=self.file_inner_frame, anchor="nw")
         
-        # Double-click to open
-        self.file_listbox.bind('<Double-Button-1>', lambda e: self.open_selected())
+        # Store checkbox variables
+        self.file_checkboxes = {}  # {filename: BooleanVar}
+        
+        # Bind resize
+        self.file_inner_frame.bind("<Configure>", lambda e: self.file_canvas.configure(scrollregion=self.file_canvas.bbox("all")))
+        self.file_canvas.bind("<Configure>", lambda e: self.file_canvas.itemconfig(self.canvas_window, width=e.width))
+        
+        # Mouse wheel scrolling
+        self.file_canvas.bind("<MouseWheel>", lambda e: self.file_canvas.yview_scroll(int(-1*(e.delta/120)), "units"))
         
         # Button frame
         btn_frame = ttk.Frame(main_frame)
@@ -1062,89 +1424,291 @@ class DecoyVaultWindow:
         ).pack(side=tk.LEFT, padx=2)
         
         ttk.Button(
-            btn_frame, text="Open", command=self.open_selected, width=10
+            btn_frame, text="Decrypt", command=self.decrypt_selected, width=9
+        ).pack(side=tk.LEFT, padx=2)
+        
+        ttk.Button(
+            btn_frame, text="Encrypt", command=self.encrypt_selected, width=9
+        ).pack(side=tk.LEFT, padx=2)
+        
+        ttk.Button(
+            btn_frame, text="Open", command=self.open_selected, width=7
+        ).pack(side=tk.LEFT, padx=2)
+        
+        ttk.Button(
+            btn_frame, text="Delete", command=self.delete_selected, width=8
         ).pack(side=tk.LEFT, padx=2)
         
         close_text = "Close Vault" if self.is_deception else "Close Decoy Vault"
         ttk.Button(
-            btn_frame, text=close_text, command=self.on_close, width=15
+            btn_frame, text=close_text, command=self.on_close, width=17
         ).pack(side=tk.RIGHT, padx=2)
     
     def refresh_file_list(self):
-        """Refresh the file list display."""
-        self.file_listbox.delete(0, tk.END)
+        """Refresh the file list display with checkboxes."""
+        # Clear existing checkboxes
+        for widget in self.file_inner_frame.winfo_children():
+            widget.destroy()
+        self.file_checkboxes.clear()
         
         if not os.path.exists(VAULT_DECOY):
-            self.file_listbox.insert(tk.END, "(Vault folder not found)")
+            ttk.Label(self.file_inner_frame, text="(Vault folder not found)", 
+                     font=("Consolas", 10), background="white").pack(anchor="w", padx=5, pady=2)
             return
         
         try:
             files = sorted(os.listdir(VAULT_DECOY))
             if not files:
-                self.file_listbox.insert(tk.END, "(Empty vault)")
+                ttk.Label(self.file_inner_frame, text="(Empty vault)", 
+                         font=("Consolas", 10), background="white").pack(anchor="w", padx=5, pady=2)
             else:
                 for f in files:
-                    indicator = "[ENC] " if f.endswith('.enc') else "[DEC] "
-                    self.file_listbox.insert(tk.END, indicator + f)
+                    # Create checkbox for each file
+                    var = tk.BooleanVar(value=False)
+                    self.file_checkboxes[f] = var
+                    
+                    # Add indicator based on encryption status
+                    indicator = "🔒 " if f.endswith('.enc') else "📄 "
+                    
+                    cb = tk.Checkbutton(
+                        self.file_inner_frame,
+                        text=indicator + f,
+                        variable=var,
+                        font=("Consolas", 10),
+                        bg="white",
+                        activebackground="white",
+                        anchor="w"
+                    )
+                    cb.pack(fill=tk.X, padx=5, pady=1)
+                    
+                    # Double-click to open
+                    cb.bind('<Double-Button-1>', lambda e, filename=f: self.open_file(filename))
         except OSError as e:
-            self.file_listbox.insert(tk.END, f"(Error: {e})")
+            ttk.Label(self.file_inner_frame, text=f"(Error: {e})", 
+                     font=("Consolas", 10), background="white").pack(anchor="w", padx=5, pady=2)
     
-    def encrypt_new_file(self):
-        """Encrypt a new file and add it to the decoy vault."""
-        source_path = filedialog.askopenfilename(
-            title="Select file to add to vault"
-        )
-        
-        if not source_path:
-            return
-        
-        try:
-            filename = os.path.basename(source_path)
-            dest_path = os.path.join(VAULT_DECOY, filename)
-            
-            if os.path.exists(dest_path) or os.path.exists(dest_path + ".enc"):
-                if not messagebox.askyesno(
-                    "File Exists",
-                    f"A file named '{filename}' already exists.\nOverwrite?"
-                ):
-                    return
-            
-            shutil.copy(source_path, dest_path)
-            encrypt_file(dest_path, self.decoy_key)
-            
-            try:
-                os.remove(source_path)
-            except OSError:
-                pass
-            
-            self.refresh_file_list()
-            messagebox.showinfo("Success", "File encrypted and added to vault!")
-            
-        except Exception as e:
-            messagebox.showerror("Error", f"Operation failed:\n{e}")
+    def get_selected_files(self):
+        """Get list of selected (checked) filenames."""
+        return [f for f, var in self.file_checkboxes.items() if var.get()]
     
-    def open_selected(self):
-        """Open the selected file with default application."""
-        selection = self.file_listbox.curselection()
-        if not selection:
-            messagebox.showwarning("Warning", "Please select a file to open.")
-            return
-        
-        raw_text = self.file_listbox.get(selection[0])
-        filename = raw_text.replace("[ENC] ", "").replace("[DEC] ", "")
-        
-        if filename.startswith("("):
-            return  # Placeholder text
-        
+    def open_file(self, filename):
+        """Open a specific file."""
         if filename.endswith('.enc'):
-            messagebox.showwarning(
-                "Encrypted File",
-                "Cannot open encrypted files directly."
-            )
+            messagebox.showwarning("Encrypted File", "Cannot open encrypted files directly.")
             return
-        
         file_path = os.path.join(VAULT_DECOY, filename)
         open_with_default_app(file_path)
+    
+    def encrypt_new_file(self):
+        """Encrypt new file(s) and add to the decoy vault."""
+        source_paths = filedialog.askopenfilenames(
+            title="Select file(s) to add to vault"
+        )
+        
+        if not source_paths:
+            return
+        
+        success_count = 0
+        failed_files = []
+        
+        for source_path in source_paths:
+            try:
+                filename = os.path.basename(source_path)
+                dest_path = os.path.join(VAULT_DECOY, filename)
+                
+                if os.path.exists(dest_path) or os.path.exists(dest_path + ".enc"):
+                    if not messagebox.askyesno(
+                        "File Exists",
+                        f"A file named '{filename}' already exists.\nOverwrite?"
+                    ):
+                        continue
+                
+                shutil.copy(source_path, dest_path)
+                encrypt_file(dest_path, self.decoy_key)
+                
+                try:
+                    os.remove(source_path)
+                except OSError:
+                    pass
+                
+                success_count += 1
+                
+            except Exception as e:
+                failed_files.append(f"{os.path.basename(source_path)}: {str(e)}")
+        
+        # Show results
+        if success_count > 0:
+            msg = f"Successfully encrypted {success_count} file(s) and added to vault!"
+            if failed_files:
+                msg += f"\n\nFailed ({len(failed_files)}):\n" + "\n".join(failed_files[:5])
+            messagebox.showinfo("Success", msg)
+        elif failed_files:
+            messagebox.showerror("Failed", "All files failed:\n\n" + "\n".join(failed_files[:5]))
+        
+        self.refresh_file_list()
+    
+    def open_selected(self):
+        """Open the selected file(s) with default application."""
+        selected = self.get_selected_files()
+        if not selected:
+            messagebox.showwarning("Warning", "Please check a file to open.")
+            return
+        
+        # Filter out encrypted files
+        openable = [f for f in selected if not f.endswith('.enc')]
+        encrypted = [f for f in selected if f.endswith('.enc')]
+        
+        if encrypted and not openable:
+            messagebox.showwarning("Encrypted Files", "Cannot open encrypted files directly.")
+            return
+        
+        if not openable:
+            return
+        
+        # Open all selected decrypted files
+        for filename in openable:
+            file_path = os.path.join(VAULT_DECOY, filename)
+            open_with_default_app(file_path)
+        
+        if encrypted:
+            messagebox.showinfo("Note", f"Opened {len(openable)} file(s).\n{len(encrypted)} encrypted file(s) skipped.")
+    
+    def decrypt_selected(self):
+        """Decrypt the selected file(s) using internal decoy key."""
+        selected = self.get_selected_files()
+        if not selected:
+            messagebox.showwarning("Warning", "Please check file(s) to decrypt.")
+            return
+        
+        # Get list of encrypted files to decrypt
+        files_to_decrypt = [f for f in selected if f.endswith('.enc')]
+        
+        if not files_to_decrypt:
+            messagebox.showwarning("Warning", "No encrypted (.enc) files selected.")
+            return
+        
+        # Decrypt all selected files using decoy key
+        success_count = 0
+        failed_files = []
+        decrypted_paths = []
+        
+        for filename in files_to_decrypt:
+            file_path = os.path.join(VAULT_DECOY, filename)
+            try:
+                decrypted_path = decrypt_file(file_path, self.decoy_key)
+                decrypted_paths.append(decrypted_path)
+                success_count += 1
+            except Exception as e:
+                failed_files.append(f"{filename}: {str(e)}")
+        
+        # Show results and ask about saving elsewhere
+        if success_count > 0:
+            msg = f"Successfully decrypted {success_count} file(s)."
+            if failed_files:
+                msg += f"\n\nFailed ({len(failed_files)}):\n" + "\n".join(failed_files[:5])
+            
+            # Ask if user wants to save copies elsewhere
+            save_elsewhere = messagebox.askyesno(
+                "Decryption Complete",
+                msg + "\n\nSave copies to another location?"
+            )
+            
+            if save_elsewhere:
+                # Let user choose destination folder
+                dest_folder = filedialog.askdirectory(title="Select destination folder")
+                if dest_folder:
+                    copied = 0
+                    for path in decrypted_paths:
+                        try:
+                            dest_path = os.path.join(dest_folder, os.path.basename(path))
+                            shutil.copy(path, dest_path)
+                            copied += 1
+                        except Exception:
+                            pass
+                    if copied > 0:
+                        messagebox.showinfo("Success", f"Copied {copied} file(s) to:\n{dest_folder}")
+        elif failed_files:
+            messagebox.showerror("Decryption Failed", "All files failed to decrypt.\n\n" + "\n".join(failed_files[:5]))
+        
+        self.refresh_file_list()
+    
+    def encrypt_selected(self):
+        """Re-encrypt the selected decrypted file(s) using internal decoy key."""
+        selected = self.get_selected_files()
+        if not selected:
+            messagebox.showwarning("Warning", "Please check file(s) to encrypt.")
+            return
+        
+        # Get list of decrypted files to encrypt
+        files_to_encrypt = [f for f in selected if not f.endswith('.enc')]
+        
+        if not files_to_encrypt:
+            messagebox.showwarning("Warning", "No decrypted files selected.\nOnly non-.enc files can be encrypted.")
+            return
+        
+        # Encrypt all selected files using decoy key
+        success_count = 0
+        failed_files = []
+        
+        for filename in files_to_encrypt:
+            file_path = os.path.join(VAULT_DECOY, filename)
+            try:
+                encrypt_file(file_path, self.decoy_key)
+                success_count += 1
+            except Exception as e:
+                failed_files.append(f"{filename}: {str(e)}")
+        
+        # Show results
+        if success_count > 0:
+            msg = f"Successfully encrypted {success_count} file(s)."
+            if failed_files:
+                msg += f"\n\nFailed ({len(failed_files)}):\n" + "\n".join(failed_files[:5])
+            messagebox.showinfo("Encryption Complete", msg)
+        elif failed_files:
+            messagebox.showerror("Encryption Failed", "All files failed to encrypt.\n\n" + "\n".join(failed_files[:5]))
+        
+        self.refresh_file_list()
+    
+    def delete_selected(self):
+        """Delete the selected file(s) from the vault."""
+        selected = self.get_selected_files()
+        if not selected:
+            messagebox.showwarning("Warning", "Please check file(s) to delete.")
+            return
+        
+        # Confirm deletion
+        file_list = "\n".join(selected[:10])
+        if len(selected) > 10:
+            file_list += f"\n...and {len(selected) - 10} more"
+        
+        if not messagebox.askyesno(
+            "Confirm Delete",
+            f"Are you sure you want to delete {len(selected)} file(s)?\n\n{file_list}\n\nThis cannot be undone!"
+        ):
+            return
+        
+        # Delete files
+        success_count = 0
+        failed_files = []
+        
+        for filename in selected:
+            file_path = os.path.join(VAULT_DECOY, filename)
+            try:
+                os.remove(file_path)
+                success_count += 1
+            except Exception as e:
+                failed_files.append(f"{filename}: {str(e)}")
+        
+        # Show results
+        if success_count > 0:
+            msg = f"Successfully deleted {success_count} file(s)."
+            if failed_files:
+                msg += f"\n\nFailed ({len(failed_files)}):\n" + "\n".join(failed_files[:5])
+            messagebox.showinfo("Delete Complete", msg)
+        elif failed_files:
+            messagebox.showerror("Delete Failed", "All files failed to delete.\n\n" + "\n".join(failed_files[:5]))
+        
+        self.refresh_file_list()
     
     def on_close(self):
         """Handle window close."""

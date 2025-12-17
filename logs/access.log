@@ -87,3 +87,57 @@
 [2025-12-15 04:40:49] Status: invalid | Password: jjjjjhjhhhghg
 [2025-12-15 04:40:49] Status: deception_mode_triggered | Password: Too many failed attempts
 [2025-12-15 04:40:49] Status: defense_triggered | Password: Vault hidden as .locked_20251215_044049
+[2025-12-17 20:41:07] Status: account_created | Password: New account setup completed
+[2025-12-17 20:41:15] Status: real | Password: Re@lvaul7
+[2025-12-17 21:05:31] Status: account_created | Password: New account setup completed
+[2025-12-17 21:05:36] Status: real | Password: Re@lvaul7
+[2025-12-17 21:11:50] Status: account_created | Password: New account setup completed
+[2025-12-17 21:11:54] Status: real | Password: Re@lvaul7
+[2025-12-17 21:14:54] Status: decoy | Password: [decoy password]
+[2025-12-17 21:27:51] Status: account_created | Password: New account setup completed
+[2025-12-17 21:28:03] Status: decoy | Password: [decoy password]
+[2025-12-17 21:29:43] Status: invalid | Password: ghgg
+[2025-12-17 21:29:45] Status: invalid | Password: ghggddd
+[2025-12-17 21:29:47] Status: invalid | Password: ghggdddsss
+[2025-12-17 21:29:47] Status: deception_mode_triggered | Password: Too many failed attempts
+[2025-12-17 21:29:47] Status: defense_triggered | Password: Vault hidden as .locked_20251217_212947
+[2025-12-17 21:34:52] Status: account_created | Password: New account setup completed
+[2025-12-17 21:34:56] Status: real | Password: Re@lvaul7
+[2025-12-17 21:35:04] Status: vault_restored | Password: Restored from .locked_20251217_212947
+[2025-12-17 21:48:15] Status: account_created | Password: New account setup completed
+[2025-12-17 21:48:24] Status: decoy | Password: [decoy password]
+[2025-12-17 21:50:50] Status: invalid | Password: hhshs
+[2025-12-17 21:50:51] Status: invalid | Password: hhshsjxsjhj
+[2025-12-17 21:50:53] Status: invalid | Password: hhshsjxsjhjjshh
+[2025-12-17 21:50:53] Status: deception_mode_triggered | Password: Too many failed attempts
+[2025-12-17 21:50:53] Status: defense_triggered | Password: Vault hidden as .locked_20251217_215053
+[2025-12-18 00:36:53] Status: account_created | Password: New account setup completed
+[2025-12-18 00:36:58] Status: invalid | Password: jjsjsj
+[2025-12-18 00:37:00] Status: invalid | Password: jjsjsjjsjsj
+[2025-12-18 00:37:04] Status: invalid | Password: jjsjsjjs
+[2025-12-18 00:37:04] Status: deception_mode_triggered | Password: Too many failed attempts
+[2025-12-18 00:37:04] Status: defense_decoy_encrypted | Password: Encrypted 3 decoy files
+[2025-12-18 00:37:04] Status: defense_triggered | Password: Vault hidden as .locked_20251218_003704
+[2025-12-18 00:37:20] Status: decoy | Password: [decoy password]
+[2025-12-18 00:43:14] Status: decoy | Password: [decoy password]
+[2025-12-18 00:43:36] Status: decoy | Password: [decoy password]
+[2025-12-18 00:45:34] Status: decoy | Password: [decoy password]
+[2025-12-18 00:45:51] Status: invalid | Password: kjdskj
+[2025-12-18 00:45:53] Status: invalid | Password: kjdskjdjj
+[2025-12-18 00:45:55] Status: invalid | Password: kjdskjdjjdd
+[2025-12-18 00:45:55] Status: deception_mode_triggered | Password: Too many failed attempts
+[2025-12-18 00:45:55] Status: defense_decoy_encrypted | Password: Encrypted 1 decoy files
+[2025-12-18 00:45:55] Status: defense_triggered | Password: Vault already hidden or doesn't exist
+[2025-12-18 00:48:11] Status: invalid | Password: jj
+[2025-12-18 00:48:19] Status: invalid | Password: jjsjsj
+[2025-12-18 00:48:21] Status: invalid | Password: jjsjsjsjssjsj
+[2025-12-18 00:48:21] Status: deception_mode_triggered | Password: Too many failed attempts
+[2025-12-18 00:48:21] Status: defense_triggered | Password: Vault already hidden or doesn't exist
+[2025-12-18 00:48:39] Status: decoy | Password: [decoy password]
+[2025-12-18 00:49:54] Status: real | Password: Re@lvaul7
+[2025-12-18 00:50:03] Status: vault_restored | Password: Restored from .locked_20251218_003704
+[2025-12-18 00:50:08] Status: vault_restored | Password: Restored from .locked_20251217_215053
+[2025-12-18 00:53:40] Status: real | Password: Re@lvaul7
+[2025-12-18 00:54:54] Status: decoy | Password: [decoy password]
+[2025-12-18 01:28:30] Status: real | Password: Re@lvaul7
+[2025-12-18 01:29:03] Status: decoy | Password: [decoy password]

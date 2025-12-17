@@ -8,7 +8,7 @@ After too many failed attempts, the real vault is hidden to protect sensitive da
 import os
 import json
 from datetime import datetime
-from paths import BASE_DIR, CONFIG_DIR, LOGS_DIR, VAULT_REAL
+from paths import BASE_DIR, CONFIG_DIR, LOGS_DIR, VAULT_REAL, VAULT_DECOY
 
 
 # Constants
@@ -107,13 +107,59 @@ def reset_failed_attempts() -> None:
         json.dump({"failed_attempts": 0}, f, indent=2)
 
 
+def encrypt_decoy_vault_files() -> int:
+    """
+    Re-encrypt all decrypted files in the decoy vault.
+    
+    This ensures the decoy vault looks normal (all files encrypted)
+    when an attacker accesses it after defense is triggered.
+    
+    Returns:
+        Number of files encrypted
+    """
+    from crypto_utils import encrypt_file
+    from auth import get_decoy_key
+    
+    if not os.path.exists(VAULT_DECOY):
+        return 0
+    
+    decoy_key = get_decoy_key()
+    encrypted_count = 0
+    
+    try:
+        for filename in os.listdir(VAULT_DECOY):
+            # Skip already encrypted files
+            if filename.endswith('.enc'):
+                continue
+            
+            file_path = os.path.join(VAULT_DECOY, filename)
+            if os.path.isfile(file_path):
+                try:
+                    encrypt_file(file_path, decoy_key)
+                    encrypted_count += 1
+                except Exception:
+                    pass  # Silently continue on errors
+    except OSError:
+        pass
+    
+    return encrypted_count
+
+
 def trigger_defense() -> None:
     """
     Trigger the "memory loss" / self-defense mode.
     
-    Hides the REAL vault by renaming it to a hidden folder.
+    1. Hides the REAL vault by renaming it to a hidden folder
+    2. Re-encrypts any decrypted files in the DECOY vault
+    
     This protects sensitive data after too many failed login attempts.
     """
+    # First, encrypt any decrypted files in decoy vault
+    decoy_encrypted = encrypt_decoy_vault_files()
+    if decoy_encrypted > 0:
+        log_attempt("defense_decoy_encrypted", f"Encrypted {decoy_encrypted} decoy files")
+        print(f"[DEFENSE] Encrypted {decoy_encrypted} decoy vault files")
+    
     if not os.path.exists(VAULT_REAL):
         log_attempt("defense_triggered", "Vault already hidden or doesn't exist")
         return

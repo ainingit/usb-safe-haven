@@ -1,0 +1,106 @@
+USB Safe Haven - Source Code Files Location
+============================================
+
+📁 Main Project Directory:
+   C:\Users\ainin\usb_safe_haven
+
+📝 IMPORTANT SOURCE CODE FILES:
+================================
+
+1. gui_main.py
+   - Main GUI application (Tkinter interface)
+   - Contains: Setup window, Login window, Real Vault, Decoy Vault
+   - Location: C:\Users\ainin\usb_safe_haven\gui_main.py
+
+2. auth.py
+   - Authentication module
+   - Handles password hashing, validation, and verification
+   - Location: C:\Users\ainin\usb_safe_haven\auth.py
+
+3. crypto_utils.py
+   - Cryptographic functions
+   - AES-256-CBC encryption/decryption
+   - Location: C:\Users\ainin\usb_safe_haven\crypto_utils.py
+
+4. defense.py
+   - Defense mechanisms (failed attempt tracking, vault hiding)
+   - Location: C:\Users\ainin\usb_safe_haven\defense.py
+
+5. usb_detector.py
+   - USB drive detection and registration
+   - Auto-launch functionality
+   - Location: C:\Users\ainin\usb_safe_haven\usb_detector.py
+
+6. paths.py
+   - Path definitions for all directories
+   - Location: C:\Users\ainin\usb_safe_haven\paths.py
+
+7. main.py
+   - CLI version of the application (alternative to GUI)
+   - Location: C:\Users\ainin\usb_safe_haven\main.py
+
+8. encrypt_decoy_files.py
+   - Utility to encrypt decoy files
+   - Location: C:\Users\ainin\usb_safe_haven\encrypt_decoy_files.py
+
+9. requirements.txt
+   - Python dependencies list
+   - Location: C:\Users\ainin\usb_safe_haven\requirements.txt
+
+10. README.md
+    - Project documentation
+    - Location: C:\Users\ainin\usb_safe_haven\README.md
+
+📦 BUILD FILES:
+===============
+
+- USBSafeHaven.spec
+  - PyInstaller configuration
+  - Location: C:\Users\ainin\usb_safe_haven\USBSafeHaven.spec
+
+- dist\USBSafeHaven.exe
+  - Compiled executable (ready to use)
+  - Location: C:\Users\ainin\usb_safe_haven\dist\USBSafeHaven.exe
+
+📂 FOLDERS:
+===========
+
+- build\          → PyInstaller build files (can be deleted)
+- dist\            → Compiled executable
+- config\          → Configuration files (passwords.json, attempts.json)
+- vault\           → REAL vault (encrypted sensitive files)
+- decoy\           → DECOY vault (fake files)
+- logs\             → Access logs
+- venv\             → Python virtual environment (can be recreated)
+- __pycache__\      → Python cache (can be deleted)
+
+💡 HOW TO ACCESS IN FILE EXPLORER:
+==================================
+
+1. Open File Explorer (Win + E)
+2. Navigate to: C:\Users\ainin\usb_safe_haven
+3. Or paste this path in the address bar:
+   C:\Users\ainin\usb_safe_haven
+
+🔧 TO BACKUP YOUR CODE:
+=======================
+
+Copy the entire folder to:
+- External drive
+- Cloud storage (Google Drive, OneDrive, etc.)
+- Another location on your computer
+
+Important files to backup:
+✓ All .py files (source code)
+✓ requirements.txt
+✓ README.md
+✓ USBSafeHaven.spec
+✓ dist\USBSafeHaven.exe (compiled version)
+
+You can skip:
+✗ build\ folder (can be regenerated)
+✗ __pycache__\ folder (can be regenerated)
+✗ venv\ folder (can be recreated with: pip install -r requirements.txt)
+
+
+

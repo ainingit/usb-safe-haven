@@ -1,0 +1,49 @@
+# Sensitive configuration files - NEVER commit these!
+config/passwords.json
+config/usb_registry.json
+config/attempts.json
+
+# Log files - may contain sensitive information
+logs/
+*.log
+
+# User data - vaults contain encrypted files
+vault/
+decoy/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environment
+venv/
+env/
+ENV/
+
+# Build artifacts
+build/
+dist/
+*.spec
+*.exe
+
+# Distribution packages
+USB_Safe_Haven_*/
+*.zip
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.bak
+~*
+
