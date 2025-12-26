@@ -202,3 +202,12 @@ def check_for_updates():
 
 **Questions?** Contact support@yoursite.com
 
+
+
+
+
+
+
+
+
+

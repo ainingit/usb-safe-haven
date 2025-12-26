@@ -27,34 +27,59 @@ from usb_detector import is_owner_usb_connected, get_registered_usb
 # Configuration
 CHECK_INTERVAL = 3  # Check every 3 seconds
 GUI_SCRIPT = os.path.join(SCRIPT_DIR, "gui_main.py")
+GUI_EXE = os.path.join(SCRIPT_DIR, "dist", "USBSafeHaven", "USBSafeHaven.exe")
+# Also check if exe is in same directory (deployed to USB)
+GUI_EXE_LOCAL = os.path.join(SCRIPT_DIR, "USBSafeHaven.exe")
 
 def is_app_running():
     """Check if the USB Safe Haven GUI is already running."""
     try:
-        # Use tasklist to check for python running gui_main
+        # Check for both Python script and compiled executable
         result = subprocess.run(
-            ['tasklist', '/FI', 'IMAGENAME eq python.exe', '/FO', 'CSV'],
+            ['tasklist', '/FO', 'CSV'],
             capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW
         )
-        # This is a simple check - could be improved
-        return 'gui_main' in result.stdout.lower()
+        output_lower = result.stdout.lower()
+        # Check for compiled exe or Python running gui_main
+        return 'usbsafehaven.exe' in output_lower or ('python' in output_lower and 'gui_main' in output_lower)
     except Exception:
         return False
 
 def launch_app():
-    """Launch the USB Safe Haven GUI."""
+    """Launch the USB Safe Haven GUI (exe or Python script)."""
     try:
-        # Use pythonw to run without console window
-        pythonw = sys.executable.replace('python.exe', 'pythonw.exe')
-        if not os.path.exists(pythonw):
-            pythonw = sys.executable
-        
-        subprocess.Popen(
-            [pythonw, GUI_SCRIPT],
-            cwd=SCRIPT_DIR,
-            creationflags=subprocess.CREATE_NO_WINDOW
-        )
-        return True
+        # Prefer compiled executable if it exists
+        if os.path.exists(GUI_EXE_LOCAL):
+            # Exe in same folder (deployed to USB)
+            subprocess.Popen(
+                [GUI_EXE_LOCAL],
+                cwd=SCRIPT_DIR,
+                creationflags=subprocess.CREATE_NO_WINDOW
+            )
+            return True
+        elif os.path.exists(GUI_EXE):
+            # Exe in dist folder (development)
+            subprocess.Popen(
+                [GUI_EXE],
+                cwd=os.path.dirname(GUI_EXE),
+                creationflags=subprocess.CREATE_NO_WINDOW
+            )
+            return True
+        elif os.path.exists(GUI_SCRIPT):
+            # Fall back to Python script
+            pythonw = sys.executable.replace('python.exe', 'pythonw.exe')
+            if not os.path.exists(pythonw):
+                pythonw = sys.executable
+            
+            subprocess.Popen(
+                [pythonw, GUI_SCRIPT],
+                cwd=SCRIPT_DIR,
+                creationflags=subprocess.CREATE_NO_WINDOW
+            )
+            return True
+        else:
+            print("Error: Could not find USBSafeHaven.exe or gui_main.py")
+            return False
     except Exception as e:
         print(f"Error launching app: {e}")
         return False
@@ -117,6 +142,15 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+
+
+
+
+
+
+
 
 
 

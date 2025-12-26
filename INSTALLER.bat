@@ -23,12 +23,38 @@ echo.
 
 REM Get the directory where this batch file is located
 set "SCRIPT_DIR=%~dp0"
+set "APP_FOLDER=%SCRIPT_DIR%USBSafeHaven"
 set "EXE_PATH=%SCRIPT_DIR%USBSafeHaven.exe"
+set "EXE_IN_FOLDER=%APP_FOLDER%\USBSafeHaven.exe"
+set "INTERNAL_PATH=%SCRIPT_DIR%_internal"
 
-REM Check if exe exists
-if not exist "%EXE_PATH%" (
-    echo ERROR: USBSafeHaven.exe not found!
-    echo Please make sure this installer is in the same folder as USBSafeHaven.exe
+REM Check for USBSafeHaven folder (onedir mode) or standalone exe
+set "SOURCE_PATH="
+if exist "%APP_FOLDER%" (
+    REM Found USBSafeHaven folder (onedir mode)
+    set "SOURCE_PATH=%APP_FOLDER%"
+    echo Found USBSafeHaven folder (onedir mode)
+) else if exist "%EXE_IN_FOLDER%" (
+    REM Found exe inside USBSafeHaven folder
+    set "SOURCE_PATH=%APP_FOLDER%"
+    echo Found USBSafeHaven folder
+) else if exist "%EXE_PATH%" (
+    REM Found standalone exe - check for _internal folder
+    if exist "%INTERNAL_PATH%" (
+        REM Has _internal folder
+        set "SOURCE_PATH=%SCRIPT_DIR%"
+        echo Found standalone exe with _internal folder
+    ) else (
+        echo ERROR: USBSafeHaven.exe found but _internal folder is missing!
+        echo The application requires the _internal folder for dependencies.
+        echo Please ensure you have the complete USBSafeHaven folder.
+        echo.
+        pause
+        exit /b 1
+    )
+) else (
+    echo ERROR: USBSafeHaven folder or USBSafeHaven.exe not found!
+    echo Please run this installer from the distribution package folder.
     echo.
     pause
     exit /b 1
@@ -41,9 +67,16 @@ set "CONFIG_DIR=%INSTALL_DIR%\config"
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
 if not exist "%CONFIG_DIR%" mkdir "%CONFIG_DIR%"
 
-REM Copy executable
+REM Copy files
 echo Copying files...
-copy /Y "%EXE_PATH%" "%INSTALL_DIR%\USBSafeHaven.exe" >nul
+if "%SOURCE_PATH%"=="%APP_FOLDER%" (
+    REM Copy entire USBSafeHaven folder contents (not the folder itself)
+    xcopy /E /I /Y "%SOURCE_PATH%\*" "%INSTALL_DIR%\" >nul
+) else (
+    REM Copy exe and _internal folder
+    copy /Y "%EXE_PATH%" "%INSTALL_DIR%\USBSafeHaven.exe" >nul
+    xcopy /E /I /Y "%INTERNAL_PATH%" "%INSTALL_DIR%\_internal" >nul
+)
 
 REM Create startup shortcut using PowerShell
 echo Creating startup shortcut...

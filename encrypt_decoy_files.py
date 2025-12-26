@@ -2,7 +2,7 @@ import os
 from crypto_utils import encrypt_file
 from auth import get_decoy_key
 
-decoy_folder = "decoy"
+decoy_folder = "dvault"
 
 for file in os.listdir(decoy_folder):
     path = os.path.join(decoy_folder, file)

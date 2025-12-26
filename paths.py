@@ -18,7 +18,7 @@ else:
 
 # Vault directories
 VAULT_REAL = os.path.join(BASE_DIR, "vault")
-VAULT_DECOY = os.path.join(BASE_DIR, "decoy")
+VAULT_DECOY = os.path.join(BASE_DIR, "dvault")
 
 # Configuration and logs directories
 CONFIG_DIR = os.path.join(BASE_DIR, "config")
@@ -28,5 +28,3 @@ LOGS_DIR = os.path.join(BASE_DIR, "logs")
 PASSWORDS_FILE = os.path.join(CONFIG_DIR, "passwords.json")
 ATTEMPTS_FILE = os.path.join(CONFIG_DIR, "attempts.json")
 LOG_FILE = os.path.join(LOGS_DIR, "access.log")
-
-

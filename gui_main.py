@@ -38,16 +38,17 @@ import re
 
 def encrypt_decryption_key(decryption_key: str, login_password: str) -> str:
     """
-    Encrypt the decryption key using the login password.
+    Encrypt the decryption key using the login password with PBKDF2.
     
     Args:
         decryption_key: The decryption key to encrypt
         login_password: The login password used to encrypt the key
         
     Returns:
-        Base64-encoded encrypted key (IV + ciphertext)
+        Base64-encoded encrypted key (Salt + IV + ciphertext)
     """
-    key = derive_key(login_password)
+    # Derive key using PBKDF2 (generates random salt)
+    key, salt = derive_key(login_password)
     iv = get_random_bytes(16)
     cipher = AES.new(key, AES.MODE_CBC, iv)
     
@@ -55,13 +56,14 @@ def encrypt_decryption_key(decryption_key: str, login_password: str) -> str:
     padded_key = pad(decryption_key.encode('utf-8'))
     ciphertext = cipher.encrypt(padded_key)
     
-    # Return IV + ciphertext as base64
-    return base64.b64encode(iv + ciphertext).decode('utf-8')
+    # Return Salt + IV + ciphertext as base64
+    return base64.b64encode(salt + iv + ciphertext).decode('utf-8')
 
 
 def decrypt_decryption_key(encrypted_key: str, login_password: str) -> str:
     """
-    Decrypt the decryption key using the login password.
+    Decrypt the decryption key using the login password with PBKDF2.
+    Supports both new format (with salt) and old format (backward compatibility).
     
     Args:
         encrypted_key: Base64-encoded encrypted key
@@ -75,10 +77,26 @@ def decrypt_decryption_key(encrypted_key: str, login_password: str) -> str:
     """
     try:
         encrypted_data = base64.b64decode(encrypted_key.encode('utf-8'))
-        iv = encrypted_data[:16]
-        ciphertext = encrypted_data[16:]
         
-        key = derive_key(login_password)
+        # Check format: new format has salt (16) + IV (16) + ciphertext
+        # Old format has IV (16) + ciphertext
+        if len(encrypted_data) >= 32:
+            # New format: Salt + IV + Ciphertext
+            salt = encrypted_data[:16]
+            iv = encrypted_data[16:32]
+            ciphertext = encrypted_data[32:]
+            
+            # Derive key using stored salt
+            key, _ = derive_key(login_password, salt)
+        else:
+            # Old format: IV + Ciphertext (backward compatibility)
+            iv = encrypted_data[:16]
+            ciphertext = encrypted_data[16:]
+            
+            # Old key derivation (SHA-256, no salt)
+            import hashlib
+            key = hashlib.sha256(login_password.encode('utf-8')).digest()
+        
         cipher = AES.new(key, AES.MODE_CBC, iv)
         padded_key = cipher.decrypt(ciphertext)
         
@@ -94,7 +112,7 @@ def validate_strong_password(password: str) -> tuple:
     Validate that a password meets strong password requirements.
     
     Requirements:
-    - More than 8 characters
+    - More than 12 characters
     - At least one lowercase letter
     - At least one uppercase letter
     - At least one number
@@ -106,8 +124,8 @@ def validate_strong_password(password: str) -> tuple:
     Returns:
         Tuple of (is_valid: bool, error_message: str)
     """
-    if len(password) < 8:
-        return False, "Password must be at least 8 characters long"
+    if len(password) < 12:
+        return False, "Password must be at least 12 characters long"
     
     if not re.search(r'[a-z]', password):
         return False, "Password must contain at least one lowercase letter"
@@ -306,7 +324,7 @@ class SetupWindow:
             "• Decryption Key: Used to encrypt/decrypt your files\n"
             "• DECOY Password: Shows fake files (use if forced to reveal)\n"
             "• All must be different from each other\n"
-            "• Password requirements: 8+ chars, uppercase, lowercase,\n"
+            "• Password requirements: 12+ chars, uppercase, lowercase,\n"
             "  number, and special symbol (!@#$%^&*...)"
         )
         info_label = ttk.Label(info_frame, text=info_text, style="Info.TLabel")
@@ -556,14 +574,27 @@ class SetupWindow:
             # Ensure config directory exists
             os.makedirs(CONFIG_DIR, exist_ok=True)
             
+            # Hide sensitive folders from File Explorer
+            try:
+                from folder_security import hide_sensitive_folders
+                hide_sensitive_folders()
+            except ImportError:
+                pass
+            
             # Encrypt the decryption key with the login password
             encrypted_decryption_key = encrypt_decryption_key(decryption_key, real_pwd)
             
-            # Store hashed passwords and encrypted decryption key
+            # Store hashed passwords (with salts) and encrypted decryption key
+            real_hash, real_salt = hash_password(real_pwd)
+            decoy_hash, decoy_salt = hash_password(decoy_pwd)
+            
             passwords_data = {
-                "real": hash_password(real_pwd),
-                "decoy": hash_password(decoy_pwd),
-                "encrypted_decryption_key": encrypted_decryption_key
+                "real": real_hash,
+                "real_salt": real_salt,
+                "decoy": decoy_hash,
+                "decoy_salt": decoy_salt,
+                "encrypted_decryption_key": encrypted_decryption_key,
+                "version": 2  # Mark as new secure format
             }
             
             with open(PASSWORDS_FILE, 'w') as f:
@@ -689,7 +720,7 @@ class LoginWindow:
             main_frame,
             text="Login",
             command=self.login,
-            font=("Segoe UI", 11),
+            font=("Segoe UI", 10),
             fg="white",
             bg="#4a90d9",
             activebackground="#3a7bc8",
@@ -725,6 +756,31 @@ class LoginWindow:
         """Handle successful REAL vault login."""
         global current_decryption_key
         
+        # Check if defense mode was triggered (hidden vault exists)
+        from defense import find_hidden_vaults
+        hidden_vaults = find_hidden_vaults()
+        
+        if hidden_vaults:
+            # Defense mode is active - real vault is hidden
+            # Ask user if they want to restore it
+            response = messagebox.askyesno(
+                "Vault Locked",
+                "Your vault was locked due to previous failed login attempts.\n\n"
+                "Would you like to restore your real vault?\n\n"
+                "Click 'Yes' to restore, or 'No' to cancel."
+            )
+            
+            if response:
+                # Restore the hidden vault
+                from defense import restore_hidden_vault
+                if restore_hidden_vault():
+                    messagebox.showinfo("Restored", "Your vault has been restored successfully!")
+                else:
+                    messagebox.showerror("Error", "Failed to restore vault.")
+                    return
+            else:
+                return
+        
         # Decrypt the decryption key using the login password
         try:
             with open(PASSWORDS_FILE, 'r') as f:
@@ -753,10 +809,20 @@ class LoginWindow:
         reset_failed_attempts()
         log_attempt("decoy", "[decoy password]")
         
-        messagebox.showinfo("Decoy Access", "Welcome to your DECOY vault!")
+        # Check if defense mode was triggered (hidden vault exists)
+        # If so, we need to use deception mode (files are in "vault" folder, not "dvault")
+        from defense import find_hidden_vaults
+        hidden_vaults = find_hidden_vaults()
+        is_deception = len(hidden_vaults) > 0
+        
+        if is_deception:
+            # In deception mode, show as if it's the real vault
+            messagebox.showinfo("Access Granted", "Welcome to your vault!")
+        else:
+            messagebox.showinfo("Decoy Access", "Welcome to your DECOY vault!")
         
         self.root.withdraw()
-        self.open_decoy_vault()
+        self.open_decoy_vault(is_deception=is_deception)
     
     def handle_invalid_login(self, password: str):
         """Handle invalid login attempt."""
@@ -768,9 +834,17 @@ class LoginWindow:
             self.status_label.config(
                 text=f"Access denied. Failed attempts: {failed_count}/{MAX_FAILED_ATTEMPTS}"
             )
+            policy_reminder = (
+                "\n\nPassword Policy Reminder:\n"
+                "• At least 12 characters\n"
+                "• At least one lowercase letter\n"
+                "• At least one uppercase letter\n"
+                "• At least one number\n"
+                "• At least one special symbol (!@#$%^&*...)"
+            )
             messagebox.showwarning(
                 "Access Denied",
-                f"Invalid password.\n{remaining} attempt(s) remaining."
+                f"Invalid password.\n{remaining} attempt(s) remaining.{policy_reminder}"
             )
         else:
             # Trigger DECEPTION MODE
@@ -787,10 +861,12 @@ class LoginWindow:
         log_attempt("deception_mode_triggered", "Too many failed attempts")
         
         # Hide the real vault and encrypt decoy files
+        # This renames: vault -> .locked_xxx (hidden), dvault -> vault (visible)
         trigger_defense()
         
-        # Ensure decoy vault exists
-        ensure_vault_exists(VAULT_DECOY)
+        # Don't create dvault folder - it was renamed to "vault" by trigger_defense()
+        # The decoy files are now in VAULT_REAL (vault folder)
+        ensure_vault_exists(VAULT_REAL)
         
         # Don't decrypt decoy files - let attacker see encrypted files (looks authentic)
         
@@ -820,7 +896,12 @@ class LoginWindow:
     
     def open_decoy_vault(self, is_deception: bool = False):
         """Open the DECOY vault window."""
-        ensure_vault_exists(VAULT_DECOY)
+        # In deception mode, decoy vault was renamed to "vault" by trigger_defense()
+        # So we must use VAULT_REAL, NOT VAULT_DECOY (which would create empty folder)
+        if is_deception:
+            ensure_vault_exists(VAULT_REAL)
+        else:
+            ensure_vault_exists(VAULT_DECOY)
         DecoyVaultWindow(self.root, self, is_deception)
     
     def show_login(self):
@@ -930,7 +1011,7 @@ class RealVaultWindow:
         btn_frame2.pack(fill=tk.X, pady=5)
         
         ttk.Button(
-            btn_frame2, text="Restore Hidden Vault", command=self.restore_vault, width=20
+            btn_frame2, text="📋 View Logs", command=self.view_logs, width=15
         ).pack(side=tk.LEFT, padx=2)
         
         ttk.Button(
@@ -1117,9 +1198,9 @@ class RealVaultWindow:
                         messagebox.showinfo("Success", f"Copied {copied} file(s) to:\n{dest_folder}")
         elif failed_files:
             messagebox.showerror("Decryption Failed", "All files failed to decrypt.\n\n" + "\n".join(failed_files[:5]))
-        
-        self.refresh_file_list()
-    
+            
+            self.refresh_file_list()
+            
     def encrypt_selected(self):
         """Re-encrypt the selected decrypted file(s) - prompts for encryption key."""
         selected = self.get_selected_files()
@@ -1229,54 +1310,60 @@ class RealVaultWindow:
         
         self.refresh_file_list()
     
-    def restore_vault(self):
-        """Restore a hidden vault."""
-        hidden_vaults = find_hidden_vaults()
+    def view_logs(self):
+        """View encrypted access logs (authorized users only)."""
+        from defense import decrypt_logs
         
-        if not hidden_vaults:
-            messagebox.showinfo("Info", "No hidden vaults found.")
-            return
+        # Decrypt and get log content
+        log_content = decrypt_logs()
         
-        # Check if current vault exists and if it's empty
-        if os.path.exists(VAULT_REAL):
-            vault_files = os.listdir(VAULT_REAL)
-            if vault_files:
-                # Vault has files - ask user what to do
-                result = messagebox.askyesnocancel(
-                    "Vault Exists",
-                    "Current vault folder has files.\n\n"
-                    "Do you want to REPLACE it with the hidden vault?\n\n"
-                    "• Yes = Replace (current files will be lost)\n"
-                    "• No = Keep current vault\n"
-                    "• Cancel = Cancel restore"
-                )
-                if result is None or result == False:
-                    return
-                # User chose Yes - remove current vault
-                import shutil
-                shutil.rmtree(VAULT_REAL)
-            else:
-                # Vault is empty - safe to remove
-                os.rmdir(VAULT_REAL)
+        # Create log viewer window
+        log_win = tk.Toplevel(self.window)
+        log_win.title("Access Logs")
+        log_win.geometry("800x500")
+        log_win.transient(self.window)
         
-        # Get most recent hidden vault
-        most_recent = hidden_vaults[0]
-        vault_name = os.path.basename(most_recent)
+        # Center the window
+        log_win.update_idletasks()
+        x = self.window.winfo_x() + (self.window.winfo_width() // 2) - 400
+        y = self.window.winfo_y() + (self.window.winfo_height() // 2) - 250
+        log_win.geometry(f"+{x}+{y}")
         
-        confirm = messagebox.askyesno(
-            "Restore Vault",
-            f"Found hidden vault: {vault_name}\n\n"
-            f"Restore this vault?"
-        )
+        # Main frame
+        main_frame = ttk.Frame(log_win, padding=10)
+        main_frame.pack(fill=tk.BOTH, expand=True)
         
-        if confirm:
-            try:
-                os.rename(most_recent, VAULT_REAL)
-                log_attempt("vault_restored", f"Restored from {vault_name}")
-                self.refresh_file_list()
-                messagebox.showinfo("Success", "Vault restored successfully!")
-            except OSError as e:
-                messagebox.showerror("Error", f"Could not restore vault:\n{e}")
+        # Title
+        ttk.Label(main_frame, text="Access Logs", font=("Segoe UI", 12, "bold")).pack(pady=(0, 10))
+        
+        # Text widget with scrollbar
+        text_frame = ttk.Frame(main_frame)
+        text_frame.pack(fill=tk.BOTH, expand=True)
+        
+        scrollbar = ttk.Scrollbar(text_frame)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        log_text = tk.Text(text_frame, wrap=tk.WORD, font=("Consolas", 9), 
+                          yscrollcommand=scrollbar.set, bg="white", fg="black")
+        log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=log_text.yview)
+        
+        # Insert log content
+        if log_content and not log_content.startswith("Error") and not log_content.startswith("No"):
+            log_text.insert(tk.END, log_content)
+        else:
+            log_text.insert(tk.END, log_content if log_content else "No logs available.")
+        
+        log_text.config(state=tk.DISABLED)  # Make read-only
+        
+        # Info label
+        info_label = ttk.Label(main_frame, 
+                              text="Note: Passwords are hashed for security. Only first 8 characters of hash are shown.",
+                              font=("Segoe UI", 8), foreground="gray")
+        info_label.pack(pady=(10, 0))
+        
+        # Close button
+        ttk.Button(main_frame, text="Close", command=log_win.destroy, width=15).pack(pady=10)
     
     def show_settings(self):
         """Show settings dialog for auto-launch configuration."""
@@ -1348,6 +1435,13 @@ class DecoyVaultWindow:
         self.is_deception = is_deception
         self.decoy_key = get_decoy_key()
         
+        # In deception mode, decoy vault was renamed to "vault" by trigger_defense()
+        # So we must use VAULT_REAL path (the "vault" folder) which contains the decoy files
+        if is_deception:
+            self.vault_path = VAULT_REAL
+        else:
+            self.vault_path = VAULT_DECOY
+        
         self.window = tk.Toplevel(parent)
         
         # In deception mode, don't reveal it's a decoy
@@ -1358,6 +1452,16 @@ class DecoyVaultWindow:
         
         self.window.geometry("600x420")
         self.window.protocol("WM_DELETE_WINDOW", self.on_close)
+        
+        # In deception mode, files should already be encrypted by trigger_defense()
+        # We don't need to call encrypt_decoy_vault_files() again here as it might cause issues
+        # Just verify files exist for logging purposes
+        if is_deception:
+            from defense import log_attempt
+            log_attempt("deception_window_init", f"DecoyVaultWindow initialized with vault_path: {self.vault_path}")
+            if os.path.exists(self.vault_path):
+                files = os.listdir(self.vault_path)
+                log_attempt("deception_files_list", f"Files in vault: {files}")
         
         self.create_widgets()
         self.refresh_file_list()
@@ -1451,13 +1555,13 @@ class DecoyVaultWindow:
             widget.destroy()
         self.file_checkboxes.clear()
         
-        if not os.path.exists(VAULT_DECOY):
+        if not os.path.exists(self.vault_path):
             ttk.Label(self.file_inner_frame, text="(Vault folder not found)", 
                      font=("Consolas", 10), background="white").pack(anchor="w", padx=5, pady=2)
             return
         
         try:
-            files = sorted(os.listdir(VAULT_DECOY))
+            files = sorted(os.listdir(self.vault_path))
             if not files:
                 ttk.Label(self.file_inner_frame, text="(Empty vault)", 
                          font=("Consolas", 10), background="white").pack(anchor="w", padx=5, pady=2)
@@ -1496,7 +1600,7 @@ class DecoyVaultWindow:
         if filename.endswith('.enc'):
             messagebox.showwarning("Encrypted File", "Cannot open encrypted files directly.")
             return
-        file_path = os.path.join(VAULT_DECOY, filename)
+        file_path = os.path.join(self.vault_path, filename)
         open_with_default_app(file_path)
     
     def encrypt_new_file(self):
@@ -1514,7 +1618,7 @@ class DecoyVaultWindow:
         for source_path in source_paths:
             try:
                 filename = os.path.basename(source_path)
-                dest_path = os.path.join(VAULT_DECOY, filename)
+                dest_path = os.path.join(self.vault_path, filename)
                 
                 if os.path.exists(dest_path) or os.path.exists(dest_path + ".enc"):
                     if not messagebox.askyesno(
@@ -1567,8 +1671,8 @@ class DecoyVaultWindow:
         
         # Open all selected decrypted files
         for filename in openable:
-            file_path = os.path.join(VAULT_DECOY, filename)
-            open_with_default_app(file_path)
+            file_path = os.path.join(self.vault_path, filename)
+        open_with_default_app(file_path)
         
         if encrypted:
             messagebox.showinfo("Note", f"Opened {len(openable)} file(s).\n{len(encrypted)} encrypted file(s) skipped.")
@@ -1593,7 +1697,7 @@ class DecoyVaultWindow:
         decrypted_paths = []
         
         for filename in files_to_decrypt:
-            file_path = os.path.join(VAULT_DECOY, filename)
+            file_path = os.path.join(self.vault_path, filename)
             try:
                 decrypted_path = decrypt_file(file_path, self.decoy_key)
                 decrypted_paths.append(decrypted_path)
@@ -1651,7 +1755,7 @@ class DecoyVaultWindow:
         failed_files = []
         
         for filename in files_to_encrypt:
-            file_path = os.path.join(VAULT_DECOY, filename)
+            file_path = os.path.join(self.vault_path, filename)
             try:
                 encrypt_file(file_path, self.decoy_key)
                 success_count += 1
@@ -1692,7 +1796,7 @@ class DecoyVaultWindow:
         failed_files = []
         
         for filename in selected:
-            file_path = os.path.join(VAULT_DECOY, filename)
+            file_path = os.path.join(self.vault_path, filename)
             try:
                 os.remove(file_path)
                 success_count += 1
@@ -1719,53 +1823,129 @@ class DecoyVaultWindow:
 def run_monitor_mode():
     """Run in background monitor mode - watches for registered USB."""
     import time
+    import subprocess
+    from datetime import datetime
     
-    print("USB Safe Haven - Monitor Mode")
-    print("Watching for registered USB...")
+    # Create log file for debugging
+    log_file = os.path.join(BASE_DIR, "monitor.log")
     
-    # Check if we have a registered USB
+    def log(msg):
+        """Log message to file and console."""
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        log_msg = f"[{timestamp}] {msg}"
+        print(log_msg)
+        try:
+            with open(log_file, 'a', encoding='utf-8') as f:
+                f.write(log_msg + "\n")
+        except:
+            pass
+    
+    log("USB Safe Haven - Monitor Mode Started")
+    
+    # Check if we have a registered USB - REQUIRED for auto-launch
     registered = get_registered_usb()
     if not registered:
-        print("No USB registered. Please run setup first.")
+        log("ERROR: No USB registered. Auto-launch disabled.")
         return
     
-    print(f"Monitoring for: {registered.get('registered_label', 'Unknown')} ({registered.get('registered_serial', 'Unknown')})")
+    log(f"Monitoring for registered USB: {registered.get('registered_label', 'Unknown')} ({registered.get('registered_serial', 'Unknown')})")
     
-    last_state = False
-    app_launched = False
+    # Initialize last_state by checking current state
+    is_connected, drive_letter = is_owner_usb_connected()
+    last_state = is_connected
+    last_drive_letter = drive_letter
+    startup_launch_done = False  # Track if we've tried to launch on startup
+    
+    if is_connected:
+        log(f"USB already connected on startup: {drive_letter}")
+        # Will try to launch in first loop iteration
+    
+    launched_processes = {}  # Track launched processes: {drive_letter: process}
+    
+    def is_app_running_from_usb(drive_letter):
+        """Check if app is already running from this USB drive."""
+        try:
+            # Check if we have a tracked process that's still alive
+            if drive_letter in launched_processes:
+                proc = launched_processes[drive_letter]
+                if proc.poll() is None:  # Process still running
+                    return True
+                else:
+                    # Process died, remove from tracking
+                    del launched_processes[drive_letter]
+            
+            # Check using wmic to get actual executable path
+            result = subprocess.run(
+                ['wmic', 'process', 'where', 'name="USBSafeHaven.exe"', 'get', 'ExecutablePath'],
+                capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW
+            )
+            # Look for processes running from the USB drive
+            usb_path_pattern = f"{drive_letter}:\\"
+            for line in result.stdout.split('\n'):
+                if usb_path_pattern in line.upper():
+                    return True
+        except Exception as e:
+            log(f"Error checking running processes: {e}")
+        return False
     
     while True:
         try:
+            # Only check for registered USB - no fallback to other USBs
             is_connected, drive_letter = is_owner_usb_connected()
             
-            # USB just connected
+            # Check if we should launch
+            should_launch = False
             if is_connected and not last_state:
-                print(f"Owner USB detected on {drive_letter}:")
-                
-                if not app_launched:
-                    # Launch exe FROM THE USB so it uses USB's config
-                    import subprocess
-                    usb_exe_path = f"{drive_letter}:\\USBSafeHaven.exe"
-                    if os.path.exists(usb_exe_path):
-                        print(f"Launching from USB: {usb_exe_path}")
-                        subprocess.Popen([usb_exe_path], cwd=f"{drive_letter}:\\")
-                        app_launched = True
-                    else:
-                        print(f"Exe not found on USB: {usb_exe_path}")
+                # USB just connected (state change)
+                log(f"Registered USB detected on {drive_letter}:")
+                should_launch = True
+            elif is_connected and not startup_launch_done:
+                # USB already connected on startup (first check)
+                log(f"Launching on startup - USB already connected: {drive_letter}")
+                startup_launch_done = True
+                should_launch = True
             
-            # USB disconnected - reset app_launched flag
+            if should_launch:
+                # Check if app is already running from this USB
+                if not is_app_running_from_usb(drive_letter):
+                    # Launch exe FROM THE USB so it uses USB's config
+                    # Try both root and subfolder locations
+                    usb_exe_path = f"{drive_letter}:\\USBSafeHaven\\USBSafeHaven.exe"
+                    if not os.path.exists(usb_exe_path):
+                        usb_exe_path = f"{drive_letter}:\\USBSafeHaven.exe"
+                    
+                    if os.path.exists(usb_exe_path):
+                        log(f"Launching from USB: {usb_exe_path}")
+                        exe_dir = os.path.dirname(usb_exe_path) or f"{drive_letter}:\\"
+                        # Remove CREATE_NO_WINDOW so window appears
+                        proc = subprocess.Popen([usb_exe_path], cwd=exe_dir)
+                        launched_processes[drive_letter] = proc
+                        log(f"Launched process PID: {proc.pid}")
+                    else:
+                        log(f"ERROR: Exe not found on USB. Tried:")
+                        log(f"  - {drive_letter}:\\USBSafeHaven\\USBSafeHaven.exe")
+                        log(f"  - {drive_letter}:\\USBSafeHaven.exe")
+                else:
+                    log(f"App already running from {drive_letter}:")
+            
+            # USB disconnected
             if not is_connected and last_state:
-                print("USB disconnected")
-                app_launched = False
+                log(f"USB disconnected from {last_drive_letter}:")
+                # Clean up tracking
+                if last_drive_letter in launched_processes:
+                    del launched_processes[last_drive_letter]
             
             last_state = is_connected
+            last_drive_letter = drive_letter if is_connected else None
             time.sleep(3)
             
         except KeyboardInterrupt:
-            print("Monitor stopped.")
+            log("Monitor stopped by user.")
             break
         except Exception as e:
-            print(f"Error: {e}")
+            log(f"ERROR: {e}")
+            import traceback
+            log(traceback.format_exc())
             time.sleep(3)
 
 

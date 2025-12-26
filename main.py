@@ -8,7 +8,7 @@ from defense import (
 )
 
 VAULT_REAL = "vault"
-VAULT_DECOY = "decoy"
+VAULT_DECOY = "dvault"
 
 def list_files(folder):
     """Display contents of a folder, including encrypted files."""

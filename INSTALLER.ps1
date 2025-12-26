@@ -47,11 +47,36 @@ Write-Host ""
 
 # Find the installer location (where this script is running from)
 $scriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
+$appFolder = Join-Path $scriptPath "USBSafeHaven"
 $exePath = Join-Path $scriptPath "USBSafeHaven.exe"
+$exeInFolder = Join-Path $appFolder "USBSafeHaven.exe"
 
-if (-not (Test-Path $exePath)) {
-    Write-Host "ERROR: USBSafeHaven.exe not found in: $scriptPath" -ForegroundColor Red
-    Write-Host "Please run this installer from the same folder as USBSafeHaven.exe" -ForegroundColor Yellow
+# Check for USBSafeHaven folder (onedir mode) or standalone exe
+$sourcePath = $null
+if (Test-Path $appFolder -PathType Container) {
+    # Found USBSafeHaven folder (onedir mode) - copy entire folder
+    $sourcePath = $appFolder
+    Write-Host "Found USBSafeHaven folder (onedir mode)" -ForegroundColor Green
+} elseif (Test-Path $exeInFolder) {
+    # Found exe inside USBSafeHaven folder
+    $sourcePath = $appFolder
+    Write-Host "Found USBSafeHaven folder" -ForegroundColor Green
+} elseif (Test-Path $exePath) {
+    # Found standalone exe - check for _internal folder
+    $internalPath = Join-Path $scriptPath "_internal"
+    if (Test-Path $internalPath) {
+        # Has _internal folder - copy exe and _internal
+        Write-Host "Found standalone exe with _internal folder" -ForegroundColor Green
+        $sourcePath = $scriptPath
+    } else {
+        Write-Host "ERROR: USBSafeHaven.exe found but _internal folder is missing!" -ForegroundColor Red
+        Write-Host "The application requires the _internal folder for dependencies." -ForegroundColor Yellow
+        Write-Host "Please ensure you have the complete USBSafeHaven folder." -ForegroundColor Yellow
+        exit 1
+    }
+} else {
+    Write-Host "ERROR: USBSafeHaven folder or USBSafeHaven.exe not found in: $scriptPath" -ForegroundColor Red
+    Write-Host "Please run this installer from the distribution package folder." -ForegroundColor Yellow
     exit 1
 }
 
@@ -60,9 +85,16 @@ Write-Host "Creating installation directory..." -ForegroundColor Yellow
 New-Item -ItemType Directory -Path $installDir -Force | Out-Null
 New-Item -ItemType Directory -Path $configDir -Force | Out-Null
 
-# Copy executable
+# Copy files
 Write-Host "Copying files..." -ForegroundColor Yellow
-Copy-Item $exePath -Destination "$installDir\USBSafeHaven.exe" -Force
+if ($sourcePath -eq $appFolder) {
+    # Copy entire USBSafeHaven folder contents (not the folder itself)
+    Get-ChildItem -Path $sourcePath | Copy-Item -Destination $installDir -Recurse -Force
+} else {
+    # Copy exe and _internal folder
+    Copy-Item -Path $exePath -Destination "$installDir\USBSafeHaven.exe" -Force
+    Copy-Item -Path $internalPath -Destination "$installDir\_internal" -Recurse -Force
+}
 
 # Create startup shortcut
 Write-Host "Creating startup shortcut..." -ForegroundColor Yellow
